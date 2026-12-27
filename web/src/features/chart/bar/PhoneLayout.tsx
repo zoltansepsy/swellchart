@@ -39,13 +39,16 @@ export function PhoneLayout({
       </div>
     )
   return (
-    // Large text: the rows grow, the chart keeps its height and the screen scrolls.
-    <div className="flex size-full flex-col overflow-y-auto">
-      {landscape ? row('line') : PHONE_ROWS.above.map(row)}
-      <div className={cn('relative flex-1', landscape ? 'min-h-0' : 'min-h-[220px]')}>
-        {chart(slots)}
+    <div className="flex size-full flex-col">
+      {/* Large text: the rows grow, the chart keeps its height and this part scrolls. */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        {landscape ? row('line') : PHONE_ROWS.above.map(row)}
+        <div className={cn('relative flex-1', landscape ? 'min-h-0' : 'min-h-[220px]')}>
+          {chart(slots)}
+        </div>
+        {!landscape && PHONE_ROWS.below.map(row)}
       </div>
-      {!landscape && PHONE_ROWS.below.map(row)}
+      {/* The replay bar stays in reach. */}
       {footer}
     </div>
   )

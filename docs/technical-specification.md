@@ -518,7 +518,12 @@ screen. The price scale keeps at least 60% of its height for the candles; reache
 - Nothing done on the chart and no price tick changes its height. With large text the chart keeps 220 px and the
   screen scrolls.
 - A low screen with two positions shows one, and RSI and MACD as one line of values.
-- Replay shows nothing of the present.
+- Replay shows nothing of the present, in the count's details too. One exception: "Layers" opens the live market
+  sheet.
+- "Live" is said only while the price stream is live; otherwise the desktop's word stands there. A reconnecting stream
+  becomes a warning after 10 s.
+- The price row keeps one height: the count stands beside the price from 22.5 text sizes of width, else under it.
+  Prices from 10,000 are whole numbers there, as on the chart's scale.
 
 ### Interaction
 

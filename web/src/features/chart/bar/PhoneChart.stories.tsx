@@ -179,6 +179,7 @@ function Screen({
                   slots={slots}
                   instrument={instrument}
                   scenarios={scenarios}
+                  stream={status ?? 'live'}
                   loading={candles.status === 'pending'}
                 />
               </>

@@ -2,7 +2,7 @@
 import { ageText, sizeText } from '@/features/account/text'
 import type { ChartPosition } from '@/features/account/queries'
 import { useServerNow } from '@/features/account/useServerNow'
-import { positionFacts, type Risk } from '@/features/chart/bar/position'
+import { positionFacts, riskOld, type Risk } from '@/features/chart/bar/position'
 import { useChart } from '@/features/chart/overlays/hooks'
 import { label } from '@/features/help/terms'
 import type { MarginMode } from '@/lib/account'
@@ -11,22 +11,27 @@ import { cn } from '@/lib/utils'
 export function PhonePosition({
   positions,
   risk,
+  riskFailed,
   marginMode,
   readAt,
 }: {
   positions: readonly ChartPosition[]
   risk: (p: ChartPosition) => Risk
+  /** The figures could not be read again. */
+  riskFailed: boolean
   marginMode: MarginMode | null
   /** When they were read, if that is long ago. */
   readAt: string | null
 }) {
   const { decimals } = useChart()
   const now = useServerNow()
-  const age = readAt ? `, read ${ageText(readAt, now)}` : ''
   return (
     <>
       {positions.map((p) => {
-        const facts = positionFacts(p, risk(p), marginMode, decimals)
+        const found = risk(p)
+        const facts = positionFacts(p, found, marginMode, decimals)
+        const stale = readAt !== null || riskOld(p, found, riskFailed)
+        const age = readAt ? `, read ${ageText(readAt, now)}` : stale ? ', old figure' : ''
         const cells = [
           [
             `${p.side === 'long' ? 'Long' : 'Short'} ${sizeText(p.qty, p.symbol)}, at risk${age}`,
@@ -47,7 +52,7 @@ export function PhonePosition({
                 <dt
                   className={cn(
                     'text-xs text-muted-foreground',
-                    readAt && i === 0 && 'text-warning',
+                    stale && i === 0 && 'text-warning',
                   )}
                 >
                   {name}

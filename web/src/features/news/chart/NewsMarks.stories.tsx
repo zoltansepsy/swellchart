@@ -67,7 +67,9 @@ function Story({
           <ReleaseLayer />
           <TrendStripLayer instrument={BTC} timeframe={timeframe} />
           <NewsLayer />
-          {slots && <PhoneRows slots={slots} instrument={BTC} scenarios={SCENARIOS_OFF} />}
+          {slots && (
+            <PhoneRows slots={slots} instrument={BTC} scenarios={SCENARIOS_OFF} stream="live" />
+          )}
         </>
       }
     />

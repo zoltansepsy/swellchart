@@ -33,14 +33,14 @@ export function PhoneFacts({
   // it, so that the row, and with it the chart, keeps its height.
   const bar = crosshair?.bar
   const whole = (v: number) => formatPrice(v, v >= 10_000 ? 0 : decimals)
-  const old = status.kind === 'stale' || status.kind === 'reconnecting'
+  const old = status.old
   const pct = latest?.prevClose
     ? ((latest.bar.close - latest.prevClose) / latest.prevClose) * 100
     : null
   return (
-    <div className="grid">
+    <FactsFrame>
       {bar && (
-        <div className="price col-start-1 row-start-1 flex flex-col justify-center px-3 text-xs">
+        <div className="price col-start-1 row-start-1 flex flex-col justify-center overflow-hidden px-3 text-xs">
           <span className="text-muted-foreground">
             {formatBarTime(bar.time, timeframe)} · {label('volume')} {formatVolume(bar.volume)}
           </span>
@@ -51,8 +51,8 @@ export function PhoneFacts({
       )}
       <div
         className={cn(
-          // Large text: the count goes under the price rather than a word to a line.
-          'col-start-1 row-start-1 flex min-h-13 flex-wrap items-center gap-x-2 px-3 text-xs',
+          'col-start-1 row-start-1 flex min-h-0 flex-col justify-center overflow-hidden px-3 text-xs',
+          '@min-[22.5rem]:flex-row @min-[22.5rem]:items-center @min-[22.5rem]:justify-start @min-[22.5rem]:gap-x-2',
           bar && 'invisible',
         )}
       >
@@ -65,7 +65,9 @@ export function PhoneFacts({
               <LivePrice
                 flush
                 value={latest.bar.close}
-                decimals={decimals}
+                // Whole numbers above 10,000, as on the chart's scale: the count beside it needs
+                // the room.
+                decimals={latest.bar.close >= 10_000 ? 0 : decimals}
                 className={cn(
                   'text-lg font-semibold max-[379px]:text-base',
                   old && 'text-muted-foreground',
@@ -98,13 +100,25 @@ export function PhoneFacts({
           <button
             type="button"
             onClick={onCount}
-            className="min-h-10 min-w-[7rem] flex-1 text-right leading-tight focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+            className="min-h-10 min-w-0 shrink-0 text-right @min-[22.5rem]:flex-1 @min-[22.5rem]:shrink leading-tight focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
           >
-            <span className="block text-muted-foreground">{countName}</span>
-            <span className="block text-sm">{countPhrase}</span>
+            <span className="block whitespace-nowrap text-muted-foreground">{countName}</span>
+            <span className="block text-sm leading-tight">{countPhrase}</span>
           </button>
         )}
       </div>
+    </FactsFrame>
+  )
+}
+
+/**
+ * The price row's room. One line (the price beside the count) or two (the count under the price) by
+ * the screen's width in text sizes alone, and the height is kept whatever stands in it.
+ */
+function FactsFrame({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="@container">
+      <div className="grid h-21 grid-rows-[100%] @min-[22.5rem]:h-13">{children}</div>
     </div>
   )
 }
@@ -123,7 +137,7 @@ export function PhoneLine({
   const latest = useStore(store, (s) => s.latest)
   const bar = useStore(store, (s) => s.crosshair?.bar)
   const price = (v: number) => formatPrice(v, decimals)
-  const old = status.kind === 'stale' || status.kind === 'reconnecting'
+  const old = status.old
   const more = warnings.length - 1
   return (
     <button
@@ -160,8 +174,10 @@ export function PhoneLine({
 
 export function FactsSkeleton() {
   return (
-    <div className="flex h-13 items-center px-3">
-      <Skeleton className="h-8 w-40" />
-    </div>
+    <FactsFrame>
+      <div className="flex items-center px-3">
+        <Skeleton className="h-8 w-40" />
+      </div>
+    </FactsFrame>
   )
 }

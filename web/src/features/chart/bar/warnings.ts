@@ -91,6 +91,16 @@ export function phoneWarnings(i: WarningsInput): { warnings: Warning[]; notes: W
   const warnings: Warning[] = [
     ...i.price,
     ...ownPosition(i),
+    // A warning, so that the row shows it or counts it.
+    ...(i.updatesPaused
+      ? [
+          {
+            text: 'Live updates are paused',
+            detail:
+              'Counts, news and alerts wait for the connection. Account figures and risk are still read every minute.',
+          },
+        ]
+      : []),
     ...(i.passed
       ? [
           {
@@ -116,14 +126,6 @@ export function phoneWarnings(i: WarningsInput): { warnings: Warning[]; notes: W
     ...i.others,
   ]
   const notes: Warning[] = [
-    ...(i.updatesPaused
-      ? [
-          {
-            text: 'Live updates are paused',
-            detail: 'Counts, alerts and account figures on screen wait for the connection.',
-          },
-        ]
-      : []),
     ...(i.trend
       ? [
           {

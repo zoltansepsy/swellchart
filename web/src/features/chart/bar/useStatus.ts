@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 
+import { streamStatusLabel } from '@/features/chart/readout'
 import { delayText } from '@/features/instruments/instruments'
 import type { LiveStatus } from '@/features/prices/useLiveCandles'
 import { formatClock } from '@/lib/format'
@@ -8,37 +9,49 @@ import { useLive } from '@/stores/live'
 
 const GRACE_MS = 10_000
 
+/** `on`, once it has lasted 10 s: what comes and goes sooner does not move the chart. */
+export function useLasting(on: boolean): boolean {
+  const [lasted, setLasted] = useState(false)
+  useEffect(() => {
+    if (!on) return undefined
+    const timer = setTimeout(() => setLasted(true), GRACE_MS)
+    return () => {
+      clearTimeout(timer)
+      setLasted(false)
+    }
+  }, [on])
+  return on && lasted
+}
+
 export interface PriceStatus {
-  /** The worst of the price's troubles, which the price row shows. */
-  kind: 'live' | 'late' | 'stale' | 'reconnecting' | 'replay'
-  /** "Binance spot, live", "no new price", "Reconnecting…". */
+  kind: 'live' | 'closed' | 'waiting' | 'late' | 'stale' | 'reconnecting' | 'replay'
+  /** "Binance spot, live", "no new price", "Reconnecting…", "Paused". */
   line: string
-  /** Under an old or late price: "as of 16:52". */
+  /** Under a price that may be old: "as of 16:52". */
   asOf: string | null
+  /** The price stands still: it is greyed. */
+  old: boolean
   /** Every trouble, worst first, as the warnings list them. */
   problems: { text: string; detail: string }[]
 }
 
 /** The app's own update channel is down. A lost connection counts only after 10 s. */
 export function useUpdatesPaused(): boolean {
-  const since = useLive((s) => s.disconnectedSince)
-  const [expiredFor, setExpiredFor] = useState<number | null>(null)
-  useEffect(() => {
-    if (since === null) return undefined
-    const timer = setTimeout(() => setExpiredFor(since), since + GRACE_MS - Date.now())
-    return () => clearTimeout(timer)
-  }, [since])
-  return since !== null && expiredFor === since
+  return useLasting(useLive((s) => s.disconnectedSince) !== null)
 }
 
 export interface PriceInput {
   instrument: Instrument
   market: string
   replay: string | null
-  /** The price stream of the chart; 'reconnecting' means that the price stands still. */
-  stream: LiveStatus | null
-  /** When the price shown was last true, ms: the newest candle's. */
-  newest: number | null
+  /** The price stream of the chart. */
+  stream: LiveStatus
+  /** The stream has been reconnecting for a while: then it is a warning, too. */
+  reconnectingLong: boolean
+  /** When the price stream last sent anything, ms. */
+  streamed: number | null
+  /** The newest candle's time, ms. */
+  candle: number | null
   /** There is a price to show at all. */
   priced: boolean
 }
@@ -48,26 +61,32 @@ export function priceStatus({
   market,
   replay,
   stream,
-  newest,
+  reconnectingLong,
+  streamed,
+  candle,
   priced,
 }: PriceInput): PriceStatus {
-  if (replay) return { kind: 'replay', line: replay, asOf: null, problems: [] }
-  const at = newest === null ? null : formatClock(new Date(newest).toISOString())
-  const asOf = at && `as of ${at}`
+  if (replay) return { kind: 'replay', line: replay, asOf: null, old: false, problems: [] }
+  const listed = instrument.last_bar_close ? Date.parse(instrument.last_bar_close) : null
+  const stored = candle === null && listed === null ? null : Math.max(candle ?? 0, listed ?? 0)
+  const clock = (ms: number | null) =>
+    ms === null ? null : formatClock(new Date(ms).toISOString())
+  const at = clock(streamed ?? stored)
   const delay = delayText(instrument)
   const stale = instrument.feed_status === 'stale'
-  const reconnecting = stream === 'reconnecting'
+  // While the stream is live, its messages say nothing about what the app itself last got.
+  const since = clock(stream === 'live' ? stored : (streamed ?? stored))
   const problems = [
     ...(stale
       ? [
           {
-            text: `No new price${at ? ` since ${at}` : ''}, its alerts are paused`,
+            text: `No new price${since ? ` since ${since}` : ''}, its alerts are paused`,
             detail:
               'The app gets no prices for this market. Levels and alerts wait for the next one.',
           },
         ]
       : []),
-    ...(reconnecting
+    ...(stream === 'reconnecting' && reconnectingLong
       ? [
           {
             text: 'Prices are reconnecting',
@@ -84,16 +103,25 @@ export function priceStatus({
         ]
       : []),
   ]
-  const line = stale
-    ? 'no new price'
-    : reconnecting
-      ? 'Reconnecting…'
-      : delay
-        ? `${market}, ${delay} late`
-        : // Without a price there is nothing to call live.
-          priced
-          ? `${market}, live`
-          : market
-  const kind = stale ? 'stale' : reconnecting ? 'reconnecting' : delay ? 'late' : 'live'
-  return { kind, line, asOf: kind === 'live' ? null : asOf, problems }
+  const word = () => streamStatusLabel({ stream, feedStale: false })
+  const waiting = stream === 'connecting' || stream === 'paused'
+  const [kind, line]: [PriceStatus['kind'], string] = stale
+    ? ['stale', 'no new price']
+    : stream === 'reconnecting'
+      ? ['reconnecting', word()]
+      : waiting
+        ? ['waiting', word()]
+        : delay
+          ? ['late', `${market}, ${delay} late`]
+          : stream === 'unavailable'
+            ? ['closed', word()]
+            : // Without a price there is nothing to call live.
+              ['live', priced ? `${market}, live` : market]
+  return {
+    kind,
+    line,
+    asOf: at && kind !== 'live' && kind !== 'closed' ? `as of ${at}` : null,
+    old: kind === 'stale' || kind === 'reconnecting' || kind === 'waiting',
+    problems,
+  }
 }

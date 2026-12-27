@@ -8,6 +8,7 @@ import { CardSkeleton } from '@/components/Skeletons'
 import { Button } from '@/components/ui/button'
 import { useCountActions } from '@/features/scenarios/actions'
 import { useInstruments } from '@/features/instruments/instruments'
+import { replayActiveFor, useReplay } from '@/features/mtf/replay/replayStore'
 import { useIsCurrent, useScenario, useScenarios } from '@/features/scenarios/api'
 import { label, targetLabel } from '@/features/help/terms'
 import {
@@ -55,7 +56,13 @@ export function ScenarioDetails({ id }: { id: string }) {
   const instruments = useInstruments()
   const data = query.data
   const scenario = data?.scenario
-  const lastClose = useLastClose(scenario?.instrument ?? null, scenario?.timeframe ?? '1d')
+  // In a replay nothing of today is said: not the last close, the state, the rank or what followed.
+  const replay = useReplay(replayActiveFor(scenario?.instrument ?? null))
+  const latest = useLastClose(
+    replay ? null : (scenario?.instrument ?? null),
+    scenario?.timeframe ?? '1d',
+  )
+  const lastClose = replay ? null : latest
   const actions = useCountActions()
   const current = useIsCurrent(data)
   const list = useScenarios(scenario?.instrument ?? null, scenario?.timeframe ?? '1d')
@@ -95,11 +102,11 @@ export function ScenarioDetails({ id }: { id: string }) {
   const decimals = tick === undefined ? 2 : decimalsForTick(tick)
   const p = (n: number) => formatPrice(n, decimals)
   const line = detailsLine(s)
-  const rank = current ? (s.rank ?? null) : null
+  const rank = current && !replay ? (s.rank ?? null) : null
   const total = list.data?.length
   const level = hasLevel(s.invalidation.price) ? p(s.invalidation.price) : null
   const byClose = s.invalidation.trigger === 'close_beyond'
-  const over = ended(s)
+  const over = !replay && ended(s)
   const end = over
     ? data.events.findLast((e) => e.type === 'invalidated' || e.type === 'superseded')
     : undefined
@@ -116,7 +123,7 @@ export function ScenarioDetails({ id }: { id: string }) {
       <header className="flex flex-col gap-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="flex items-center gap-1">
-            {current && (
+            {current && !replay && (
               <span aria-hidden>
                 <RankBadge rank={s.rank} />
               </span>
@@ -126,12 +133,19 @@ export function ScenarioDetails({ id }: { id: string }) {
           <span aria-hidden className="text-muted-foreground">
             {DIRECTION_ARROW[s.direction]}
           </span>
-          <span className="flex items-center gap-1">
-            <StatusBadge status={s.status} />
-            <Hint term="count-status" bare />
-          </span>
+          {!replay && (
+            <span className="flex items-center gap-1">
+              <StatusBadge status={s.status} />
+              <Hint term="count-status" bare />
+            </span>
+          )}
         </div>
-        {!current && (
+        {replay && (
+          <p className="text-sm text-muted-foreground">
+            Replay: what happened to this count later is not shown.
+          </p>
+        )}
+        {!current && !replay && (
           <p className="text-sm text-muted-foreground">
             <span className="font-medium text-foreground">Not among the current counts.</span>{' '}
             {over
@@ -140,10 +154,16 @@ export function ScenarioDetails({ id }: { id: string }) {
           </p>
         )}
         <p className="text-xs text-muted-foreground">
-          {s.degree} degree · {s.timeframe} · {/* The hint never stands alone on a line. */}
-          <span className="whitespace-nowrap">
-            {changedText(s.as_of)} <Hint term="last-changed" bare />
-          </span>
+          {s.degree} degree · {s.timeframe}
+          {!replay && (
+            <>
+              {' '}
+              · {/* The hint never stands alone on a line. */}
+              <span className="whitespace-nowrap">
+                {changedText(s.as_of)} <Hint term="last-changed" bare />
+              </span>
+            </>
+          )}
         </p>
       </header>
 
@@ -163,50 +183,53 @@ export function ScenarioDetails({ id }: { id: string }) {
       <CountFacts
         scenario={s}
         lastClose={lastClose}
+        replay={replay}
         decimals={decimals}
         pctDecimals={2}
         targets={s.targets.slice(0, 1)}
         edges="both"
       />
 
-      <section aria-labelledby="scenario-ranking" className="flex flex-col gap-1">
-        <h4 id="scenario-ranking" className="text-xs text-muted-foreground">
-          <Hint term="ranking">Place in the ranking</Hint>
-        </h4>
-        {over ? (
-          <p className="text-sm">Not ranked any more</p>
-        ) : (
-          <>
-            <div className="flex flex-wrap items-center gap-2">
-              <LikelihoodBar value={s.relative_confidence} rank={s.rank} meter className="w-24" />
-              <span className="text-sm text-muted-foreground">
-                <span className="price text-base text-foreground">
-                  {likelihoodText(s.relative_confidence)}
-                </span>{' '}
-                of the ranking
-                {rank !== null &&
-                  `, ${total === undefined ? `rank ${rank}` : placeText(rank, total)}`}
-              </span>
+      {!replay && (
+        <section aria-labelledby="scenario-ranking" className="flex flex-col gap-1">
+          <h4 id="scenario-ranking" className="text-xs text-muted-foreground">
+            <Hint term="ranking">Place in the ranking</Hint>
+          </h4>
+          {over ? (
+            <p className="text-sm">Not ranked any more</p>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                <LikelihoodBar value={s.relative_confidence} rank={s.rank} meter className="w-24" />
+                <span className="text-sm text-muted-foreground">
+                  <span className="price text-base text-foreground">
+                    {likelihoodText(s.relative_confidence)}
+                  </span>{' '}
+                  of the ranking
+                  {rank !== null &&
+                    `, ${total === undefined ? `rank ${rank}` : placeText(rank, total)}`}
+                </span>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                A ranking, not a probability: it compares the counts with each other. It is not the
+                chance that this count comes true.
+              </p>
+            </>
+          )}
+          {s.calibrated && (
+            <div className="mt-1 flex flex-col gap-0.5">
+              <h5 className="text-xs font-medium">
+                <Hint term="calibrated">{calibratedName(s.calibrated)}</Hint>
+              </h5>
+              <p className="text-xs">
+                <CalibratedText figure={s.calibrated} />
+              </p>
             </div>
-            <p className="text-xs text-muted-foreground">
-              A ranking, not a probability: it compares the counts with each other. It is not the
-              chance that this count comes true.
-            </p>
-          </>
-        )}
-        {s.calibrated && (
-          <div className="mt-1 flex flex-col gap-0.5">
-            <h5 className="text-xs font-medium">
-              <Hint term="calibrated">{calibratedName(s.calibrated)}</Hint>
-            </h5>
-            <p className="text-xs">
-              <CalibratedText figure={s.calibrated} />
-            </p>
-          </div>
-        )}
-      </section>
+          )}
+        </section>
+      )}
 
-      {s.status !== 'superseded' && (
+      {(replay || s.status !== 'superseded') && (
         <section aria-labelledby="scenario-invalidation" className="flex flex-col gap-1">
           <h4 id="scenario-invalidation" className="text-xs text-muted-foreground">
             {over ? 'What proved it wrong' : 'What would prove it wrong'}
@@ -249,12 +272,16 @@ export function ScenarioDetails({ id }: { id: string }) {
         >
           <ScoreBreakdown score={s.score} breakdown={s.score_breakdown} />
         </Fold>
-        <ScenarioTreeSection detail={data} current={current} />
-        <ScenarioHistory detail={data} loading={query.isPlaceholderData} decimals={decimals} />
+        {!replay && (
+          <>
+            <ScenarioTreeSection detail={data} current={current} />
+            <ScenarioHistory detail={data} loading={query.isPlaceholderData} decimals={decimals} />
+          </>
+        )}
       </div>
 
       <div className="flex flex-wrap gap-2">
-        {current && s.rank != null && (
+        {!replay && current && s.rank != null && (
           <Button size="sm" variant="secondary" onClick={() => actions.showOnChart(s)}>
             Show on chart
           </Button>

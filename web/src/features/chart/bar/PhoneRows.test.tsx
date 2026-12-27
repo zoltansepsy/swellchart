@@ -71,6 +71,7 @@ interface Setup {
   stream?: LiveStatus
   /** The newest candle, instead of one far past the count's level. */
   latest?: Snapshot
+  marginMode?: 'cross' | 'isolated'
 }
 
 function setup({
@@ -81,6 +82,7 @@ function setup({
   risk,
   stream = 'live',
   latest = snap,
+  marginMode = 'isolated',
 }: Setup = {}) {
   const store = createChartStore()
   const setPhoneScale = vi.fn()
@@ -129,7 +131,7 @@ function setup({
         })
         client.setQueryData(queryKeys.marketContext, markedMarketContext)
         client.setQueryData(queryKeys.releases, dueSoonReleases)
-        seedAccount(client, { account: connected(), positions })
+        seedAccount(client, { account: connected({ margin_mode: marginMode }), positions })
         client.setQueryData(planKeys.list({ limit: 1 }), {
           plans: [],
           portfolio: {
@@ -203,8 +205,9 @@ describe('the rows of the phone chart', () => {
       positions: [position({ instrument: BTC.key, exits: [], trailing_stop: 500 })],
       risk: { risk_usd: null, basis: 'unlimited' },
     })
-    expect(row('position').getAllByText('Trailing stop')).toHaveLength(2)
-    expect(row('position').queryByText(/none|No fixed limit/)).toBeNull()
+    expect(row('position').getByText('Trailing stop')).toBeVisible()
+    expect(row('position').getByText('No fixed limit')).toBeVisible()
+    expect(row('position').queryByText('none')).toBeNull()
     expect(row('warnings').getByText(/only a trailing stop/)).toBeVisible()
   })
 
@@ -226,9 +229,14 @@ describe('the rows of the phone chart', () => {
     expect(held.getByText('$812.50')).toBeVisible()
   })
 
-  it('give a lower bound where only the margin tells, and say ≈ under cross margin', () => {
+  it('give a lower bound where only the margin tells', () => {
     const { row } = setup({ risk: { risk_usd: 1215, basis: 'margin' } })
     expect(row('position').getByText('At least $1,215.00')).toBeVisible()
+  })
+
+  it('say ≈ for the liquidation under cross margin', () => {
+    const { row } = setup({ marginMode: 'cross' })
+    expect(row('position').getByText('≈ 91,420.0')).toBeVisible()
   })
 
   it('mark a position that was read long ago', () => {
@@ -238,11 +246,20 @@ describe('the rows of the phone chart', () => {
     expect(row('warnings').getByRole('button').textContent).toMatch(/Your position was read /)
   })
 
-  it('show that the price stream is reconnecting, and keep the app channel apart', () => {
+  it('say a reconnecting stream at once, and warn of it after 10 s', () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     const { row } = setup({ stream: 'reconnecting' })
     expect(row('facts').getByText('Reconnecting…')).toBeVisible()
-    expect(row('facts').getByRole('status')).toHaveTextContent('Prices are reconnecting')
+    expect(row('warnings').queryByText('Prices are reconnecting')).toBeNull()
+    act(() => void vi.advanceTimersByTime(10_000))
     expect(row('warnings').getByText('Prices are reconnecting')).toBeVisible()
+    expect(row('facts').getByRole('status')).toHaveTextContent('Prices are reconnecting')
+    vi.useRealTimers()
+  })
+
+  it('mark the risk as old when it is of another size', () => {
+    const { row } = setup({ risk: { qty: 0.5 } })
+    expect(row('position').getByText('Long 0.12 BTC, at risk, old figure')).toBeVisible()
   })
 
   it('name the level that the last closed candle passed', () => {

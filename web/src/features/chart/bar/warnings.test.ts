@@ -38,15 +38,15 @@ describe('the warnings of the phone chart', () => {
     ).toEqual(['No new price', 'No stop on your position', 'CPI in 3 h', 'CME: no new price'])
   })
 
-  it('keep the paused updates as a quieter note, and mark an old trend limit', () => {
+  it('count the paused updates among the warnings, and mark an old trend limit', () => {
     expect(
       texts({
         updatesPaused: true,
         trend: { flat: true, limit: '0%', oldSince: '20 Dec' },
       }),
     ).toEqual({
-      warnings: ['Trend filter as of 20 Dec'],
-      notes: ['Live updates are paused', 'Trend filter: flat, stand aside on the long side (old)'],
+      warnings: ['Live updates are paused', 'Trend filter as of 20 Dec'],
+      notes: ['Trend filter: flat, stand aside on the long side (old)'],
     })
   })
 })

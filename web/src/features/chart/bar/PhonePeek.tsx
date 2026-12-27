@@ -2,9 +2,11 @@
 import { ChevronUp } from 'lucide-react'
 import { RadioGroup } from 'radix-ui'
 import { Link } from 'react-router'
+import { useStore } from 'zustand'
 
 import { Button } from '@/components/ui/button'
-import { type Level } from '@/features/chart/bar/levels'
+import { invalidLevel, nextTarget, rankedName } from '@/features/chart/bar/levels'
+import { useChart } from '@/features/chart/overlays/hooks'
 import type { ChartScenarios } from '@/features/scenarios/chart/useChartScenarios'
 import { likelihoodText } from '@/features/scenarios/format'
 import { RankBadge } from '@/features/scenarios/RankBadge'
@@ -13,13 +15,27 @@ import type { Scenario } from '@/lib/contract'
 import { cn } from '@/lib/utils'
 import { useUi } from '@/stores/ui'
 
+/** What the levels of row 7 are worked out from; the distances follow the price in there. */
 export interface PhoneLevels {
-  invalid: Level
-  target: Level
-  rank: Level
+  scenario: Scenario
+  reached: ReadonlySet<number>
+  /** The last closed candle stands past the invalid level. */
+  passed: boolean
 }
 
 function Levels({ levels, onOpen }: { levels: PhoneLevels; onOpen: () => void }) {
+  const { store, decimals } = useChart()
+  const close = useStore(store, (s) => s.latest?.bar.close ?? null)
+  const { scenario, reached, passed } = levels
+  const cells = [
+    invalidLevel(scenario, close, decimals, passed),
+    nextTarget(scenario, reached, close, decimals),
+    {
+      name: rankedName(scenario.rank),
+      value: likelihoodText(scenario.relative_confidence),
+      note: '',
+    },
+  ]
   return (
     <button
       type="button"
@@ -27,7 +43,7 @@ function Levels({ levels, onOpen }: { levels: PhoneLevels; onOpen: () => void })
       onClick={onOpen}
       className="grid min-h-11 w-full grid-cols-3 max-[379px]:grid-cols-2 items-center gap-2 border-t px-3 text-left text-xs focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-inset"
     >
-      {[levels.invalid, levels.target, levels.rank].map((level, i) => (
+      {cells.map((level, i) => (
         // Under 380 px the rank's share stands on its chip and in Details only.
         <span key={i} className={cn('min-w-0', i === 2 && 'max-[379px]:hidden')}>
           <span className="block text-muted-foreground">{level.name}</span>

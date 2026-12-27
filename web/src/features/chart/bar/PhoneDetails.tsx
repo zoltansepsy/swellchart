@@ -6,10 +6,11 @@ import { BottomSheet } from '@/components/BottomSheet'
 import { Fact, FactGrid } from '@/components/Fact'
 import { Button } from '@/components/ui/button'
 import { sizeText, stampText } from '@/features/account/text'
+import { groupExits } from '@/features/account/chart/drawing'
 import { signedText } from '@/features/account/format'
 import { useAccount, usePositions, type ChartPosition } from '@/features/account/queries'
-import { rankedName, type Level } from '@/features/chart/bar/levels'
-import type { Risk } from '@/features/chart/bar/position'
+import { invalidLevel, rankedName, targets } from '@/features/chart/bar/levels'
+import { riskOld, type Risk } from '@/features/chart/bar/position'
 import type { Warning } from '@/features/chart/bar/warnings'
 import { useChart, useRegistry } from '@/features/chart/overlays/hooks'
 import { label } from '@/features/help/terms'
@@ -48,14 +49,16 @@ export interface PhoneDetailsProps {
   /** The positions of this market. */
   positions: readonly ChartPosition[]
   risk: (p: ChartPosition) => Risk
+  riskFailed: boolean
   /** Positions on other markets of the coin. */
   elsewhere: readonly ChartPosition[]
   /** null in replay. */
   road: ShownRoadMap | null
   chosen: Scenario | null
   others: readonly Scenario[]
-  invalid: Level | null
-  targets: readonly Level[]
+  /** The count's targets that are reached, and whether the last close passed its invalid level. */
+  reached: ReadonlySet<number>
+  passed: boolean
   nextRelease: string | null
   replay: boolean
 }
@@ -64,9 +67,11 @@ export interface PhoneDetailsProps {
 function OwnPositions({
   positions,
   risk,
+  riskFailed,
 }: {
   positions: readonly ChartPosition[]
   risk: (p: ChartPosition) => Risk
+  riskFailed: boolean
 }) {
   const { decimals } = useChart()
   const full = usePositions().data?.positions
@@ -80,7 +85,9 @@ function OwnPositions({
       typeof found === 'object'
         ? atRisk({ ...p, risk_usd: found.risk_usd, risk_basis: found.basis }, null, margin)
         : null
-    const stops = p.exits.filter((e) => e.kind === 'stop')
+    // As the row: orders at one price are one stop.
+    const stops = groupExits(own, 'stop', decimals)
+    const about = margin === 'cross' || margin === 'portfolio' ? '≈ ' : ''
     return (
       <section key={`${p.symbol}:${p.position_idx}`} className="flex flex-col gap-2">
         <h3 className="font-medium">
@@ -116,10 +123,16 @@ function OwnPositions({
                   : undefined
             }
           />
-          {lose && <Fact term="at-risk" value={lose.value} note={lose.note} />}
+          {lose && (
+            <Fact
+              term="at-risk"
+              value={lose.value}
+              note={riskOld(own, found, riskFailed) ? `old figure, ${lose.note}` : lose.note}
+            />
+          )}
           <Fact
             term="your-liquidation"
-            value={p.liq_price === null ? 'Not given by Bybit' : price(p.liq_price)}
+            value={p.liq_price === null ? 'Not given by Bybit' : `${about}${price(p.liq_price)}`}
           />
         </FactGrid>
       </section>
@@ -204,7 +217,23 @@ function RoadMapPart({ road, onClose }: { road: ShownRoadMap | null; onClose: ()
   )
 }
 
-export function PhoneDetails({
+export function PhoneDetails(props: PhoneDetailsProps) {
+  const { at, onClose } = props
+  return (
+    <BottomSheet
+      open={at !== null}
+      onOpenChange={(open) => !open && onClose()}
+      title="Details"
+      snapPoints={[0.6, 0.92]}
+      initialSnap={at === 'count' ? 1 : 0}
+    >
+      {/* Mounted while open: only it follows the price. */}
+      <Body {...props} />
+    </BottomSheet>
+  )
+}
+
+function Body({
   at,
   onClose,
   instrument,
@@ -213,12 +242,13 @@ export function PhoneDetails({
   nextMoves,
   positions,
   risk,
+  riskFailed,
   elsewhere,
   road,
   chosen,
   others,
-  invalid,
-  targets,
+  reached,
+  passed,
   nextRelease,
   replay,
 }: PhoneDetailsProps) {
@@ -236,147 +266,136 @@ export function PhoneDetails({
   })
   const price = (v: number) => formatPrice(v, decimals)
   const close = latest?.bar.close ?? null
+  const invalid = chosen ? invalidLevel(chosen, close, decimals, passed) : null
+  const targetList = chosen ? targets(chosen, reached, close, decimals) : []
   const gap =
     close === null
       ? null
       : ([...gaps.values()].find((e) => e.slot === 'gap')?.provider(close) ?? null)
 
   return (
-    <BottomSheet
-      open={at !== null}
-      onOpenChange={(open) => !open && onClose()}
-      title="Details"
-      snapPoints={[0.6, 0.92]}
-      initialSnap={at === 'count' ? 1 : 0}
-    >
-      <div className="flex flex-col gap-4 px-4 pb-6 text-sm">
-        {(warnings.length > 0 || notes.length > 0 || nextMoves) && (
-          <ul className="flex flex-col gap-2">
-            {[...warnings, ...notes].map((w, i) => (
-              <li key={w.text}>
-                <span className={i < warnings.length ? 'block text-warning' : 'block'}>
-                  {w.text}
-                </span>
-                {w.detail && <span className="block text-muted-foreground">{w.detail}</span>}
-              </li>
-            ))}
-            {nextMoves && <li className="text-muted-foreground">{nextMoves}</li>}
-          </ul>
-        )}
+    <div className="flex flex-col gap-4 px-4 pb-6 text-sm">
+      {(warnings.length > 0 || notes.length > 0 || nextMoves) && (
+        <ul className="flex flex-col gap-2">
+          {[...warnings, ...notes].map((w, i) => (
+            <li key={w.text}>
+              <span className={i < warnings.length ? 'block text-warning' : 'block'}>{w.text}</span>
+              {w.detail && <span className="block text-muted-foreground">{w.detail}</span>}
+            </li>
+          ))}
+          {nextMoves && <li className="text-muted-foreground">{nextMoves}</li>}
+        </ul>
+      )}
 
-        {positions.length > 0 && <OwnPositions positions={positions} risk={risk} />}
-        <Elsewhere positions={elsewhere} road={road} onClose={onClose} />
-        <RoadMapPart road={road} onClose={onClose} />
+      {positions.length > 0 && (
+        <OwnPositions positions={positions} risk={risk} riskFailed={riskFailed} />
+      )}
+      <Elsewhere positions={elsewhere} road={road} onClose={onClose} />
+      <RoadMapPart road={road} onClose={onClose} />
 
-        {chosen && (
-          <section
-            ref={at === 'count' ? countAt : undefined}
-            aria-labelledby={countId}
-            className="flex flex-col gap-2"
-          >
-            <h3 id={countId} className="font-medium">
-              {countPhrase(chosen)}
-            </h3>
-            <FactGrid>
-              {invalid && (
-                <Fact
-                  term="invalid"
-                  label={invalid.name}
-                  value={invalid.value}
-                  note={invalid.note}
-                />
-              )}
-              <Fact
-                term="ranking"
-                label={rankedName(chosen.rank)}
-                value={likelihoodText(chosen.relative_confidence)}
-                note="a ranking, not a probability"
-              />
-              {targets.map((t) => (
-                <Fact key={t.name} term="target" label={t.name} value={t.value} note={t.note} />
-              ))}
-            </FactGrid>
-          </section>
-        )}
-
-        {others.length > 0 && (
-          <section>
-            <h3 className="text-xs text-muted-foreground">
-              {others.length} other {others.length === 1 ? 'count' : 'counts'}, share of the ranking
-            </h3>
-            {others.map((s) => (
-              <button
-                key={s.scenario_id}
-                type="button"
-                className="flex min-h-10 w-full items-center gap-2 text-left focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
-                onClick={() => {
-                  useUi.getState().choose({ kind: 'scenario', id: s.scenario_id })
-                  onClose()
-                }}
-              >
-                <RankBadge rank={s.rank} />
-                <span className="min-w-0 flex-1">{countPhrase(s)}</span>
-                <span className="price">{likelihoodText(s.relative_confidence)}</span>
-              </button>
-            ))}
-          </section>
-        )}
-
-        {(gap || nextRelease) && (
+      {chosen && (
+        <section
+          ref={at === 'count' ? countAt : undefined}
+          aria-labelledby={countId}
+          className="flex flex-col gap-2"
+        >
+          <h3 id={countId} className="font-medium">
+            {countPhrase(chosen)}
+          </h3>
           <FactGrid>
-            {gap && close !== null && (
-              <Fact
-                term="cme-gap"
-                value={price(gap.price)}
-                note={formatPct(((gap.price - close) / close) * 100)}
-              />
+            {invalid && (
+              <Fact term="invalid" label={invalid.name} value={invalid.value} note={invalid.note} />
             )}
-            {nextRelease && <Fact term="release" label="Next release" value={nextRelease} />}
+            <Fact
+              term="ranking"
+              label={rankedName(chosen.rank)}
+              value={likelihoodText(chosen.relative_confidence)}
+              note="a ranking, not a probability"
+            />
+            {targetList.map((t) => (
+              <Fact key={t.name} term="target" label={t.name} value={t.value} note={t.note} />
+            ))}
           </FactGrid>
-        )}
+        </section>
+      )}
 
-        {latest && (
-          <p className="price">
-            {label('open')} {price(latest.bar.open)} · {label('high')} {price(latest.bar.high)} ·{' '}
-            {label('low')} {price(latest.bar.low)} · {label('volume')}{' '}
-            {formatVolume(latest.bar.volume)}
-            {latest.bar.spike && <span className="text-warning"> · {label('price-spike')}</span>}
-            {panes.rsi && latest.rsi !== null && ` · RSI ${latest.rsi.toFixed(2)}`}
-            {panes.macd && latest.macd && ` · MACD ${latest.macd.macd.toFixed(2)}`}
-          </p>
-        )}
+      {others.length > 0 && (
+        <section>
+          <h3 className="text-xs text-muted-foreground">
+            {others.length} other {others.length === 1 ? 'count' : 'counts'}, share of the ranking
+          </h3>
+          {others.map((s) => (
+            <button
+              key={s.scenario_id}
+              type="button"
+              className="flex min-h-10 w-full items-center gap-2 text-left focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+              onClick={() => {
+                useUi.getState().choose({ kind: 'scenario', id: s.scenario_id })
+                onClose()
+              }}
+            >
+              <RankBadge rank={s.rank} />
+              <span className="min-w-0 flex-1">{countPhrase(s)}</span>
+              <span className="price">{likelihoodText(s.relative_confidence)}</span>
+            </button>
+          ))}
+        </section>
+      )}
 
-        <div className="flex flex-wrap gap-2">
+      {(gap || nextRelease) && (
+        <FactGrid>
+          {gap && close !== null && (
+            <Fact
+              term="cme-gap"
+              value={price(gap.price)}
+              note={formatPct(((gap.price - close) / close) * 100)}
+            />
+          )}
+          {nextRelease && <Fact term="release" label="Next release" value={nextRelease} />}
+        </FactGrid>
+      )}
+
+      {latest && (
+        <p className="price">
+          {label('open')} {price(latest.bar.open)} · {label('high')} {price(latest.bar.high)} ·{' '}
+          {label('low')} {price(latest.bar.low)} · {label('volume')}{' '}
+          {formatVolume(latest.bar.volume)}
+          {latest.bar.spike && <span className="text-warning"> · {label('price-spike')}</span>}
+          {panes.rsi && latest.rsi !== null && ` · RSI ${latest.rsi.toFixed(2)}`}
+          {panes.macd && latest.macd && ` · MACD ${latest.macd.macd.toFixed(2)}`}
+        </p>
+      )}
+
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="outline"
+          className="h-10"
+          onClick={() => useUi.getState().setMarketSheetOpen(true)}
+        >
+          Layers
+        </Button>
+        {PANES.map(([pane, term]) => (
+          <Button
+            key={pane}
+            variant="outline"
+            className="h-10 aria-pressed:bg-accent"
+            aria-pressed={panes[pane]}
+            onClick={() => useUi.getState().togglePane(pane)}
+          >
+            {label(term)}
+          </Button>
+        ))}
+        {!replay && (
           <Button
             variant="outline"
             className="h-10"
-            onClick={() => useUi.getState().setMarketSheetOpen(true)}
+            onClick={() => useReplay.getState().start(instrument, Date.now() / 1000)}
           >
-            Layers
+            Replay
           </Button>
-          {PANES.map(([pane, term]) => (
-            <Button
-              key={pane}
-              variant="outline"
-              className="h-10 aria-pressed:bg-accent"
-              aria-pressed={panes[pane]}
-              onClick={() => useUi.getState().togglePane(pane)}
-            >
-              {label(term)}
-            </Button>
-          ))}
-          {!replay && (
-            <Button
-              variant="outline"
-              className="h-10"
-              onClick={() => useReplay.getState().start(instrument, Date.now() / 1000)}
-            >
-              Replay
-            </Button>
-          )}
-        </div>
-        <p className="text-xs text-muted-foreground">Analysis, not advice.</p>
+        )}
       </div>
-    </BottomSheet>
+      <p className="text-xs text-muted-foreground">Analysis, not advice.</p>
+    </div>
   )
 }

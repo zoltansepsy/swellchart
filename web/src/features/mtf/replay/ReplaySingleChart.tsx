@@ -45,6 +45,7 @@ export function ReplaySingleChart({ instrument }: { instrument: Instrument }) {
               slots={slots}
               instrument={instrument}
               replay={replayLabel(model.time, model.stepTf)}
+              stream="unavailable"
               replayCounts={{
                 total: counts?.total ?? 0,
                 analysed: counts !== null,

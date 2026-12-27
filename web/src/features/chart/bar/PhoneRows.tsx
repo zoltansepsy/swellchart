@@ -8,9 +8,8 @@ import { useStore } from 'zustand'
 
 import { sizeText } from '@/features/account/text'
 import { useDrawnPositions } from '@/features/account/chart/useDrawn'
-import type { ChartPosition } from '@/features/account/queries'
+import { unreachable, type ChartPosition } from '@/features/account/queries'
 import { TF_SECONDS } from '@/features/chart/candles'
-import { invalidLevel, nextTarget, rankedName, targets } from '@/features/chart/bar/levels'
 import { PhoneDetails, type DetailsAt } from '@/features/chart/bar/PhoneDetails'
 import { FactsSkeleton, PhoneFacts, PhoneLine } from '@/features/chart/bar/PhoneFacts'
 import { PhoneNotes } from '@/features/chart/bar/PhoneNotes'
@@ -18,7 +17,7 @@ import { PhonePeek } from '@/features/chart/bar/PhonePeek'
 import { PhonePosition } from '@/features/chart/bar/PhonePosition'
 import type { Risk } from '@/features/chart/bar/position'
 import type { PhoneRow, PhoneSlots } from '@/features/chart/bar/rows'
-import { priceStatus, useUpdatesPaused } from '@/features/chart/bar/useStatus'
+import { priceStatus, useLasting, useUpdatesPaused } from '@/features/chart/bar/useStatus'
 import { phoneWarnings } from '@/features/chart/bar/warnings'
 import { useChart } from '@/features/chart/overlays/hooks'
 import { useClosedClose } from '@/features/chart/useClosedClose'
@@ -34,11 +33,11 @@ import {
 import { useAccountOutage } from '@/features/live/useAccountOutage'
 import { useAnalysisSummary, usableAt } from '@/features/mtf/summary'
 import { usePlanList } from '@/features/plans/api'
+import { lastStreamedAt } from '@/features/prices/lastStreamed'
 import type { LiveStatus } from '@/features/prices/useLiveCandles'
 import { useShownRoadMap } from '@/features/roadmap/chart/useShownRoadMap'
 import type { ChartScenarios } from '@/features/scenarios/chart/useChartScenarios'
 import { useReachedTargets } from '@/features/scenarios/chart/useReachedTargets'
-import { likelihoodText } from '@/features/scenarios/format'
 import { passedWarning, shortPhrase } from '@/features/scenarios/plain'
 import { invalidationSide } from '@/features/scenarios/chart/drawing'
 import { useWaveSupport } from '@/features/scenarios/waveSupport'
@@ -64,7 +63,7 @@ export interface PhoneRowsProps {
   instrument: Instrument
   scenarios: ChartScenarios
   /** The chart's price stream; none in replay. */
-  stream?: LiveStatus
+  stream: LiveStatus
   /** Older candles are loading or could not be loaded. */
   older?: string | null
   /** "Replay, up to 25 Dec 16:00". */
@@ -76,6 +75,14 @@ export interface PhoneRowsProps {
 
 /** A low phone: the app area is under 700 px, as the header and the tabs take 105 of the screen. */
 const LOW_QUERY = '(max-height: 804px)'
+
+/** The folded indicators' values, which follow the price on their own. */
+function Indicators() {
+  const { store } = useChart()
+  const rsi = useStore(store, (s) => s.latest?.rsi ?? null)
+  const macd = useStore(store, (s) => s.latest?.macd?.macd ?? null)
+  return ` · RSI ${rsi?.toFixed(2) ?? '–'} · MACD ${macd?.toFixed(2) ?? '–'}`
+}
 
 export function PhoneRows({
   slots,
@@ -95,27 +102,29 @@ export function PhoneRows({
   const showScenarios = useUi((s) => s.showScenarios)
   const showPositions = useUi((s) => s.showPositions)
   const panes = useUi((s) => s.panes)
-  const close = useStore(store, (s) => s.latest?.bar.close ?? null)
-  // When the price shown was last true: a running candle only says when it opened.
-  const newest = useStore(store, (s) => {
+  // Nothing here follows the price: a tick renders only the small parts that show it.
+  const priced = useStore(store, (s) => s.latest !== null)
+  // The newest candle's time: a running one only says when it opened.
+  const candle = useStore(store, (s) => {
     if (!s.latest) return null
     const opened = s.latest.bar.time * 1000
     const closed = opened + TF_SECONDS[timeframe] * 1000
     return closed <= Date.now() ? closed : opened
   })
-  const rsi = useStore(store, (s) => s.latest?.rsi ?? null)
-  const macd = useStore(store, (s) => s.latest?.macd?.macd ?? null)
   const instruments = useInstruments().data
 
   const live = !replay
   const market = `${instrumentName(instrument).split(' · ')[1] ?? instrumentName(instrument)}`
+  const reconnectingLong = useLasting(live && stream === 'reconnecting')
   const status = priceStatus({
     instrument,
     market,
     replay,
-    stream: stream ?? null,
-    newest,
-    priced: close !== null || Boolean(loading),
+    stream,
+    reconnectingLong,
+    streamed: lastStreamedAt(instrument.key),
+    candle,
+    priced: priced || Boolean(loading),
   })
   const updatesPaused = useUpdatesPaused()
 
@@ -137,6 +146,8 @@ export function PhoneRows({
       (r) => r.symbol === p.symbol && r.position_idx === p.position_idx,
     )
   }
+
+  const riskFailed = here.length > 0 && unreachable(plans)
 
   const counted = showScenarios && scenarios.status === 'success'
   const chosen = counted ? scenarios.highlighted : null
@@ -215,17 +226,7 @@ export function PhoneRows({
     notes.push({ text: replayCounts.note, detail: 'No newer count was stored by this time.' })
   const texts = warnings.map((w) => w.text)
 
-  const invalid = chosen ? invalidLevel(chosen, close, decimals, passed) : null
-  const targetList = chosen ? targets(chosen, reached, close, decimals) : []
-  const levels = chosen && {
-    invalid: invalid!,
-    target: nextTarget(chosen, reached, close, decimals),
-    rank: {
-      name: rankedName(chosen.rank),
-      value: likelihoodText(chosen.relative_confidence),
-      note: '',
-    },
-  }
+  const levels = chosen && { scenario: chosen, reached, passed }
 
   // The candles first; the own stops, entries and nearest take profits where they fit.
   const wanted = here
@@ -313,7 +314,7 @@ export function PhoneRows({
       <PhoneNotes
         warnings={texts}
         notes={notes.map((n) => n.text)}
-        old={status.kind === 'stale' || status.kind === 'reconnecting'}
+        old={status.kind === 'stale' || (status.kind === 'reconnecting' && reconnectingLong)}
         onOpen={openTop}
       />
     ),
@@ -323,6 +324,7 @@ export function PhoneRows({
         <PhonePosition
           positions={crowded ? here.slice(0, 1) : here}
           risk={risk}
+          riskFailed={riskFailed}
           marginMode={drawn?.marginMode ?? null}
           readAt={drawn?.asOf ?? null}
         />
@@ -334,7 +336,7 @@ export function PhoneRows({
             className="price min-h-10 w-full border-t px-3 text-left text-xs focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-inset"
           >
             +{here.length - 1} more {here.length === 2 ? 'position' : 'positions'}
-            {folded && ` · RSI ${rsi?.toFixed(2) ?? '–'} · MACD ${macd?.toFixed(2) ?? '–'}`}
+            {folded && <Indicators />}
           </button>
         )}
       </>
@@ -373,12 +375,13 @@ export function PhoneRows({
         nextMoves={moves?.length ? `Next move: ${moves.join(', ')}` : null}
         positions={here}
         risk={risk}
+        riskFailed={riskFailed}
         elsewhere={elsewhere}
         road={live ? road : null}
         chosen={chosen}
         others={counted ? scenarios.shown.filter((s) => s !== chosen) : []}
-        invalid={invalid}
-        targets={targetList}
+        reached={reached}
+        passed={passed}
         nextRelease={next ? `${RELEASE_SHORT[next.event]} ${whenText(next, releases.now)}` : null}
         replay={!live}
       />

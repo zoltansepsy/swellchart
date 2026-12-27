@@ -20,9 +20,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
   candles out of them, and a release is named by its short word ("CPI") rather than a dot, also next to the
   newest candle.
 - **Not here:** "Show on chart", which is its own change.
-- **One figure for what a position can lose:** the server's, as on the plan card. Where it has no limit and there is
-  only a trailing stop, the row says "Trailing stop", which reads less like no protection at all; the warning and
-  Details still say that there is no fixed stop.
+- **One figure for what a position can lose:** the server's, as on the plan card. With only a
+  trailing stop it says "No fixed limit" too, and the stop beside it says "Trailing stop".
 - **Levels and targets are judged by the last closed candle of the chart,** so that nothing flickers or changes the
   chart's height while a candle runs, and so that a replay judges by its own past.
 - **Left for later:** "1 day" and "1 week" in the strip of candle lengths.
