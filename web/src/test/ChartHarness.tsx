@@ -1,4 +1,4 @@
-import { useState, type ComponentProps, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 
 import { ChartView, type LegendSlot } from '@/features/chart/ChartView'
 import type { Bar } from '@/features/chart/candles'
@@ -22,7 +22,6 @@ export interface ChartStoryProps {
   feedStale?: boolean
   overlays?: ReactNode
   legendExtra?: readonly LegendSlot[]
-  phoneNotes?: ComponentProps<typeof ChartView>['phoneNotes']
 }
 
 /** A full-height chart screen with a forming bar, for stories. */
@@ -35,7 +34,6 @@ export function ChartStory({
   feedStale = false,
   overlays,
   legendExtra,
-  phoneNotes,
 }: ChartStoryProps) {
   const panes = useUi((s) => s.panes)
   const logScale = useUi((s) => s.logScale)
@@ -71,7 +69,6 @@ export function ChartStory({
         feedStale={feedStale}
         overlays={overlays}
         legendExtra={legendExtra}
-        phoneNotes={phoneNotes}
       />
     </div>
   )

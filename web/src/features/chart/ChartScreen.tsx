@@ -8,7 +8,9 @@ import { PHONE_LANDSCAPE_QUERY } from '@/app/layout'
 import { PositionChip } from '@/features/account/chart/PositionChip'
 import { PositionLayer } from '@/features/account/chart/PositionLayer'
 import { ChartView } from '@/features/chart/ChartView'
-import { PhoneNotes } from '@/features/chart/PhoneNotes'
+import { PhoneLayout } from '@/features/chart/bar/PhoneLayout'
+import { PhoneRows } from '@/features/chart/bar/PhoneRows'
+import type { PhoneSlots } from '@/features/chart/bar/rows'
 import { ChartMarketOverlays } from '@/features/gaps/chart/ChartMarketOverlays'
 import { useCandles } from '@/features/chart/useCandles'
 import { ContextChip } from '@/features/context/chart/ContextChip'
@@ -19,7 +21,6 @@ import { liveSourceFor } from '@/features/prices/sources'
 import { ChartModeButtons } from '@/features/mtf/ChartModeButtons'
 import { ConflictChip } from '@/features/mtf/ConflictChip'
 import { replayActiveFor, useReplay } from '@/features/mtf/replay/replayStore'
-import { TimeframeSwiper } from '@/features/mtf/TimeframeSwiper'
 import { useLiveCandles } from '@/features/prices/useLiveCandles'
 import { PlanLayer } from '@/features/plans/chart/PlanLayer'
 import { RoadMapChip } from '@/features/roadmap/chart/RoadMapChip'
@@ -128,78 +129,79 @@ export function ChartScreen() {
     )
   }
 
-  const chart = !painted ? (
-    <ChartSkeleton label="chart" />
-  ) : (
-    <ChartView
-      instrument={instrument}
-      timeframe={timeframe}
-      candles={candles}
-      live={live}
-      panes={panes}
-      logScale={logScale}
-      feedStale={instrument.feed_status === 'stale'}
-      phoneNotes={(priceWarnings, reading, button) => (
-        <PhoneNotes
-          instrument={instrument}
-          scenarios={scenarios}
-          showScenarios={showScenarios}
-          priceWarnings={priceWarnings}
-          reading={reading}
-          button={button}
-        />
-      )}
-      legendExtra={[
-        {
-          owner: 'scenarios',
-          node: showScenarios ? (
-            <ScenarioPicker state={scenarios} decimals={decimalsForTick(instrument.tick_size)} />
-          ) : null,
-        },
-        {
-          owner: 'conflicts',
-          node: showScenarios ? (
-            <ConflictChip instrument={instrument.key} timeframe={timeframe} />
-          ) : null,
-        },
-        { owner: 'positions', node: <PositionChip instrument={instrument} /> },
-        {
-          owner: 'roadmap',
-          node: showRoadMap ? <RoadMapChip instrument={instrument} /> : null,
-        },
-        { owner: 'context', node: <ContextChip instrument={instrument} /> },
-        { owner: 'trend', node: <ChartTrendBadge instrument={instrument} /> },
-        { owner: 'modes', node: <ChartModeButtons instrument={instrument.key} /> },
-      ]}
-      overlays={
-        <>
-          {showReleases && <ReleaseLayer />}
-          {showNews && <NewsLayer key={instrument.key} />}
-          {showRoadMap && <RoadMapLayer instrument={instrument} />}
-          {showTrendFilter && <TrendStripLayer instrument={instrument} timeframe={timeframe} />}
-          {showScenarios && scenarios.status === 'success' && (
-            <ScenarioLayer
-              shown={scenarios.shown}
-              highlighted={scenarios.highlighted}
-              total={scenarios.all.length}
-            />
-          )}
-          <ChartMarketOverlays instrument={instrument} timeframe={timeframe} />
-          <PositionLayer instrument={instrument} />
-          <PlanLayer instrument={instrument} />
-        </>
-      }
-    />
-  )
-  // A phone gets a strip of timeframes to swipe above the chart (not in landscape, where the
-  // chart fills the screen).
-  if (layoutMode === 'phone' && !landscape) {
-    return (
-      <div className="flex size-full flex-col">
-        <TimeframeSwiper instrument={instrument.key} />
-        <div className="relative min-h-0 flex-1">{chart}</div>
-      </div>
+  const phone = layoutMode === 'phone'
+  const chart = (slots?: PhoneSlots) =>
+    !painted ? (
+      <ChartSkeleton label="chart" />
+    ) : (
+      <ChartView
+        bare={phone}
+        instrument={instrument}
+        timeframe={timeframe}
+        candles={candles}
+        live={live}
+        panes={panes}
+        logScale={logScale}
+        feedStale={instrument.feed_status === 'stale'}
+        legendExtra={[
+          {
+            owner: 'scenarios',
+            node: showScenarios ? (
+              <ScenarioPicker state={scenarios} decimals={decimalsForTick(instrument.tick_size)} />
+            ) : null,
+          },
+          {
+            owner: 'conflicts',
+            node: showScenarios ? (
+              <ConflictChip instrument={instrument.key} timeframe={timeframe} />
+            ) : null,
+          },
+          { owner: 'positions', node: <PositionChip instrument={instrument} /> },
+          {
+            owner: 'roadmap',
+            node: showRoadMap ? <RoadMapChip instrument={instrument} /> : null,
+          },
+          { owner: 'context', node: <ContextChip instrument={instrument} /> },
+          { owner: 'trend', node: <ChartTrendBadge instrument={instrument} /> },
+          { owner: 'modes', node: <ChartModeButtons instrument={instrument.key} /> },
+        ]}
+        overlays={
+          <>
+            {phone && slots && (
+              <PhoneRows
+                slots={slots}
+                instrument={instrument}
+                scenarios={scenarios}
+                older={
+                  candles.loadingOlder
+                    ? 'Loading older candles…'
+                    : candles.olderError !== null
+                      ? 'Older candles could not be loaded'
+                      : null
+                }
+              />
+            )}
+            {showReleases && <ReleaseLayer />}
+            {showNews && <NewsLayer key={instrument.key} />}
+            {showRoadMap && <RoadMapLayer instrument={instrument} />}
+            {showTrendFilter && <TrendStripLayer instrument={instrument} timeframe={timeframe} />}
+            {showScenarios && scenarios.status === 'success' && (
+              <ScenarioLayer
+                shown={scenarios.shown}
+                highlighted={scenarios.highlighted}
+                total={scenarios.all.length}
+                hidePassed={phone}
+              />
+            )}
+            <ChartMarketOverlays instrument={instrument} timeframe={timeframe} />
+            <PositionLayer instrument={instrument} />
+            <PlanLayer instrument={instrument} />
+          </>
+        }
+      />
     )
+  if (phone) {
+    return <PhoneLayout instrument={instrument.key} landscape={landscape} chart={chart} />
   }
-  return chart
+  return chart()
 }

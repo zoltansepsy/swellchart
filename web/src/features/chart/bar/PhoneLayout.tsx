@@ -1,0 +1,48 @@
+/** The phone's chart screen: rows above and below the chart. Nothing lies over it. */
+import { useState, type ReactNode } from 'react'
+
+import { FactsSkeleton } from '@/features/chart/bar/PhoneFacts'
+import { PHONE_ROWS, type PhoneRow, type PhoneSlots } from '@/features/chart/bar/rows'
+import { TimeframeSwiper } from '@/features/mtf/TimeframeSwiper'
+
+export function PhoneLayout({
+  instrument,
+  landscape = false,
+  chart,
+  footer,
+}: {
+  instrument: string
+  /** A turned phone: the chart alone, plus one line. */
+  landscape?: boolean
+  /** The chart, given the places its rows go to. */
+  chart: (slots: PhoneSlots) => ReactNode
+  /** Under the rows, such as the replay bar. */
+  footer?: ReactNode
+}) {
+  const [slots, setSlots] = useState<PhoneSlots>({})
+  // One callback per row, so that React does not attach it again on every render.
+  const [attach] = useState(() =>
+    Object.fromEntries(
+      [...PHONE_ROWS.above, ...PHONE_ROWS.below].map((name) => [
+        name,
+        (el: HTMLDivElement | null) => setSlots((s) => ({ ...s, [name]: el })),
+      ]),
+    ),
+  )
+  const row = (name: PhoneRow) =>
+    name === 'lengths' ? (
+      <TimeframeSwiper key={name} instrument={instrument} />
+    ) : (
+      <div key={name} ref={attach[name]} className="shrink-0 empty:hidden">
+        {name === 'facts' && !slots.facts && <FactsSkeleton />}
+      </div>
+    )
+  return (
+    <div className="flex size-full flex-col">
+      {PHONE_ROWS.above.filter((n) => !landscape || n === 'facts').map(row)}
+      <div className="relative min-h-0 flex-1">{chart(slots)}</div>
+      {!landscape && PHONE_ROWS.below.map(row)}
+      {footer}
+    </div>
+  )
+}

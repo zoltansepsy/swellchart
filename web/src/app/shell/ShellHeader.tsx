@@ -1,5 +1,5 @@
 import { Bot, ChevronDown, PanelBottom, PanelRight, Search, Settings } from 'lucide-react'
-import { NavLink } from 'react-router'
+import { NavLink, useLocation } from 'react-router'
 
 import type { LayoutMode } from '@/app/layout'
 import { HeaderNav } from '@/app/shell/ScreenNav'
@@ -23,7 +23,16 @@ function Logo({ withName }: { withName: boolean }) {
 }
 
 /** The market button of tablet and phone: the instrument and timeframe, opening the market panel. */
-function MarketButton({ onClick, pressed }: { onClick: () => void; pressed?: boolean }) {
+function MarketButton({
+  onClick,
+  pressed,
+  short,
+}: {
+  onClick: () => void
+  pressed?: boolean
+  /** A phone: the symbol only; the venue and the candle length stand by the chart. */
+  short?: boolean
+}) {
   const instrument = useUi((s) => s.instrument)
   const timeframe = useUi((s) => s.timeframe)
   const instruments = useInstruments()
@@ -31,9 +40,15 @@ function MarketButton({ onClick, pressed }: { onClick: () => void; pressed?: boo
   const found = instruments.data?.find((i) => i.key === instrument)
   const name = found ? instrumentName(found) : (instrument?.split('@')[0] ?? 'Market')
   return (
-    <Button variant="ghost" size="sm" aria-pressed={pressed} onClick={onClick}>
+    <Button
+      variant="ghost"
+      size="sm"
+      aria-pressed={pressed}
+      aria-label={short ? `${name.replace(' · ', ', ')}, ${timeframe}. Choose market` : undefined}
+      onClick={onClick}
+    >
       <span className="price max-w-[16rem] truncate">
-        {name} · {timeframe}
+        {short ? name.split(' · ')[0] : `${name} · ${timeframe}`}
       </span>
       <ChevronDown aria-hidden />
     </Button>
@@ -72,6 +87,8 @@ function SettingsLink() {
 
 /** The top bar. What it holds depends on the layout (spec: Layout). */
 export function ShellHeader({ mode }: { mode: LayoutMode }) {
+  // Elsewhere nothing else says the venue and the candle length.
+  const onChart = useLocation().pathname === '/chart'
   const inspectorOpen = useUi((s) => s.inspectorOpen)
   const setInspectorOpen = useUi((s) => s.setInspectorOpen)
   const drawerOpen = useUi((s) => s.drawerOpen)
@@ -164,7 +181,7 @@ export function ShellHeader({ mode }: { mode: LayoutMode }) {
       {mode === 'phone' && (
         <>
           <Logo withName={false} />
-          <MarketButton onClick={() => setMarketSheetOpen(true)} />
+          <MarketButton short={onChart} onClick={() => setMarketSheetOpen(true)} />
           <div className="ml-auto flex items-center gap-1">
             <SearchButton withLabel={false} />
             <NotificationTray />

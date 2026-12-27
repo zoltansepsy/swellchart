@@ -139,9 +139,16 @@ function edges(zone: readonly [number, number], origin: number | undefined): [nu
     : [high, low]
 }
 
+/** The edge of target `n` that price gets to first. */
+export function targetEdge(s: Scenario, n: number): number {
+  return edges(s.targets[n]!.zone, levelStart(s)?.price)[0]
+}
+
 export function buildDrawing(
   shown: readonly Scenario[],
   highlighted: Scenario | null,
+  /** Targets not to draw, by place from 0: a phone leaves those already passed. */
+  passed: ReadonlySet<number> = new Set(),
 ): ScenarioDrawing {
   const id = highlighted?.scenario_id
   const ghosts: CountDraw[] = []
@@ -185,6 +192,7 @@ export function buildDrawing(
       })
     }
     highlighted.targets.slice(0, MAX_TARGETS).forEach((t, i) => {
+      if (passed.has(i)) return
       const [a, b] = t.zone
       const low = Math.min(a, b)
       const high = Math.max(a, b)

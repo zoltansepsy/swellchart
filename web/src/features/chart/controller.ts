@@ -1,4 +1,5 @@
 import {
+  type AutoscaleInfo,
   CandlestickSeries,
   ColorType,
   CrosshairMode,
@@ -15,6 +16,7 @@ import {
   type TickMarkType,
   type UTCTimestamp,
 } from 'lightweight-charts'
+import { scaleRange } from '@/features/chart/scaleRange'
 import type { StoreApi } from 'zustand/vanilla'
 
 import { currentBarSpacing } from '@/features/chart/barSpacing'
@@ -113,6 +115,7 @@ export class ChartController {
   private rsiState: RsiState | null = null
   private macdState: MacdState | null = null
   private legendBottom = 0
+  private phoneScale = false
   private appliedTop = -1
   /** Volume, RSI and MACD updates for the forming bar wait here (see `deferTail`). */
   private pendingFrom: number | null = null
@@ -455,8 +458,37 @@ export class ChartController {
     this.applyTopMargin()
   }
 
-  private applyTopMargin() {
+  /**
+   * The phone's price scale: the visible candles, and of `wanted` what leaves them most of the
+   * height (see `scaleRange`), with fixed room above and below. null: the usual scale.
+   */
+  setPhoneScale(wanted: readonly (number | null)[] | null) {
     if (this.destroyed) return
+    this.phoneScale = wanted !== null
+    this.appliedTop = -1
+    this.candles.applyOptions({
+      autoscaleInfoProvider:
+        wanted === null
+          ? undefined
+          : (original: () => AutoscaleInfo | null) => {
+              const found = original()
+              if (!found?.priceRange) return found
+              const { minValue, maxValue } = found.priceRange
+              const log = this.candles.priceScale().options().mode === PriceScaleMode.Logarithmic
+              const range = scaleRange({ min: minValue, max: maxValue }, wanted, [], log)
+              return {
+                priceRange: { minValue: range.min, maxValue: range.max },
+                margins: { above: 30, below: 34 },
+              }
+            },
+    })
+    if (this.phoneScale) {
+      this.candles.priceScale().applyOptions({ scaleMargins: { top: 0, bottom: 0 } })
+    } else this.applyTopMargin()
+  }
+
+  private applyTopMargin() {
+    if (this.destroyed || this.phoneScale) return
     const height = this.chart.paneSize(PANE.price).height
     if (height <= 0) return
     const top = this.legendBottom > 0 ? (this.legendBottom + 8) / height : 0.18

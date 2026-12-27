@@ -21,6 +21,7 @@ import {
   parseObjectId,
   summarySentence,
 } from '@/features/scenarios/chart/drawing'
+import { useReachedTargets } from '@/features/scenarios/chart/useReachedTargets'
 import { countSpots } from '@/features/scenarios/chart/spots'
 import { hasLevel } from '@/features/scenarios/format'
 import { invalidLabel, type TermKey } from '@/features/help/terms'
@@ -35,6 +36,8 @@ interface ScenarioLayerProps {
   highlighted: Scenario | null
   /** How many counts are stored for the timeframe (for "count 3 of 8"); defaults to `shown`. */
   total?: number
+  /** Leaves out the targets price has been at. */
+  hidePassed?: boolean
 }
 
 /** Whose explanation the card of a part shows. */
@@ -52,9 +55,13 @@ const termOf = (part: string): TermKey =>
  * bands, readout levels, the screen-reader sentence and click and hover handling. Render it as a
  * child of the chart (ChartView's `overlays`).
  */
-export function ScenarioLayer({ shown, highlighted, total }: ScenarioLayerProps) {
+export function ScenarioLayer({ shown, highlighted, total, hidePassed }: ScenarioLayerProps) {
   const { controller, store, decimals } = useChart()
-  const drawing = useMemo(() => buildDrawing(shown, highlighted), [shown, highlighted])
+  const passed = useReachedTargets(hidePassed ? highlighted : null)
+  const drawing = useMemo(
+    () => buildDrawing(shown, highlighted, passed),
+    [shown, highlighted, passed],
+  )
   const primitive = useSeriesPrimitive(
     useMemo(
       () => new WavePrimitive({ timeToLogical: (t) => controller.timeToLogical(t) }),

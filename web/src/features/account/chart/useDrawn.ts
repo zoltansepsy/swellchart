@@ -23,8 +23,11 @@ export interface Drawn {
  * null when there is nothing to draw: the switch is off, no account, never fully read, loading or
  * failed. It never says that there is no position.
  */
-export function useDrawnPositions(): Drawn | null {
-  const show = useUi((s) => s.showPositions)
+export function useDrawnPositions(
+  /** Also when the layer is off: the phone's own-position row stays. */
+  always = false,
+): Drawn | null {
+  const show = useUi((s) => s.showPositions) || always
   const { data: positions } = useChartPositions()
   const readAt = useChartPositionsReadAt()
   const account = useAccount()
