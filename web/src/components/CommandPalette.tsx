@@ -22,7 +22,7 @@ import {
   instrumentTitle,
   isBitcoin,
   plainName,
-  useInstruments,
+  useListedInstruments,
 } from '@/features/instruments/instruments'
 import { formatPct, formatPrice } from '@/lib/format'
 import { useCopilot } from '@/stores/copilot'
@@ -61,7 +61,7 @@ export default function CommandPalette({ search, onSearch, onAsk }: Props) {
   const togglePositions = useUi((s) => s.togglePositions)
   const connected = useAccountConnected()
   const setCopilotOpen = useUi((s) => s.setCopilotOpen)
-  const { data: instruments, isPending } = useInstruments()
+  const { data: instruments, isPending } = useListedInstruments()
   const client = useQueryClient()
   const pivots = useUi((s) => s.pivotSensitivity)
   const setPivots = useUi((s) => s.setPivotSensitivity)
@@ -129,7 +129,7 @@ export default function CommandPalette({ search, onSearch, onAsk }: Props) {
             </CommandItem>
           ))}
         </CommandGroup>
-        {instrument !== null && (counts.isPending || counts.data?.length) ? (
+        {analysis && instrument !== null && (counts.isPending || counts.data?.length) ? (
           <CommandGroup heading="Wave counts">
             {counts.isPending && counts.fetchStatus !== 'idle' && (
               <CommandItem disabled>Loading wave counts…</CommandItem>

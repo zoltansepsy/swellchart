@@ -8,6 +8,7 @@ import {
   gapTitle,
   kindShort,
 } from '@/features/gaps/format'
+import { label } from '@/features/help/terms'
 import type { Direction, Timeframe } from '@/lib/contract'
 import { formatPct, formatPrice } from '@/lib/format'
 import type { Gap, GapStatus } from '@/lib/gaps'
@@ -41,13 +42,21 @@ export interface Band {
   direction: Direction
   status: GapStatus
   style: BandStyle
+  /** Its name on the chart. */
   label: string
-  /** The label without the level and the year, for when the full one does not fit. */
+  /** The name without the level, for when the full one does not fit. */
   shortLabel: string
   approximate: boolean
 }
 
 const seconds = (iso: string) => Math.floor(Date.parse(iso) / 1000)
+
+/** "CME gap 17 Dec", "CME daily gap 17 Dec". */
+function cmeName(g: Gap, timeZone: string | undefined): string {
+  const kind = kindShort(g)
+  const date = formatGapDate(g.formed_at, timeZone).replace(/ \d{4}$/, '')
+  return `${kind === 'CME' ? label('cme-gap') : `${kind} gap`} ${date}`
+}
 
 /** CME gap bands: tracked gaps with a direction and a zone; approximate ones at the spot level. */
 export function cmeBands(
@@ -81,9 +90,10 @@ export function cmeBands(
       direction: g.direction,
       status: g.status,
       style: filled ? 'filled' : g.tier === 'minor' ? 'minor' : 'open',
-      label: `${kindShort(g)} ${formatGapDate(g.formed_at, o.timeZone)} · ${o.approximate ? '≈' : ''}${formatPrice(target, o.decimals)} · ${formatFillPct(g.fill_pct)}`,
+      // The year is in the card.
+      label: `${cmeName(g, o.timeZone)}, ${o.approximate ? '≈' : ''}${formatPrice(target, o.decimals)}, ${formatFillPct(g.fill_pct)} filled`,
       approximate: o.approximate,
-      shortLabel: `${kindShort(g)} ${formatGapDate(g.formed_at, o.timeZone).replace(/ \d{4}$/, '')} · ${formatFillPct(g.fill_pct)}`,
+      shortLabel: `${cmeName(g, o.timeZone)}, ${formatFillPct(g.fill_pct)} filled`,
     })
   }
   return bands.sort((a, b) => a.from - b.from)
@@ -114,7 +124,7 @@ export function fvgBands(
       direction: g.direction,
       status: g.status,
       style: filled ? 'filled' : 'minor',
-      label: `FVG ${DIRECTION_ARROW[g.direction]}`,
+      label: `${label('fair-value-gap')} ${DIRECTION_ARROW[g.direction]}`,
       shortLabel: `FVG ${DIRECTION_ARROW[g.direction]}`,
       approximate: false,
     })
@@ -135,6 +145,21 @@ export function nearestOpen(bands: readonly Band[], price: number): Band | null 
     }
   }
   return best
+}
+
+/** The nearest open gap above the price and the nearest one below it. */
+export function nearestEachSide(bands: readonly Band[], price: number): Band[] {
+  const open = bands.filter((b) => b.style !== 'minor')
+  return [
+    nearestOpen(
+      open.filter((b) => b.target > price),
+      price,
+    ),
+    nearestOpen(
+      open.filter((b) => b.target <= price),
+      price,
+    ),
+  ].filter((b) => b !== null)
 }
 
 /** The lines of a hover card. */

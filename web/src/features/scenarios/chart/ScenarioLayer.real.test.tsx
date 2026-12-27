@@ -83,7 +83,7 @@ function mount(before?: (c: ChartController) => void, data = bars) {
     store,
     readoutSlots: controller.readoutSlots,
     summaryLines: controller.summaryLines,
-    tags: controller.tags,
+    marks: controller.marks,
     timeToX: (t) => controller.timeToX(t),
   }
   const view = render(

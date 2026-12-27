@@ -10,7 +10,7 @@ import type {
 } from 'lightweight-charts'
 
 import { nearest, rectDistance } from '@/features/chart/clickTarget'
-import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
+import type { ChartColors } from '@/features/chart/colors'
 import { currentBarSpacing } from '@/features/chart/barSpacing'
 import type { Tone } from '@/features/chart/overlays/types'
 
@@ -28,7 +28,6 @@ export interface Zone {
   fillAlpha?: number
   /** Default 1; filled gaps fade. */
   opacity?: number
-  label?: string
   /** Hidden when the bar spacing is below this (zoomed far out). */
   minBarSpacing?: number
 }
@@ -42,7 +41,7 @@ interface Rect {
 }
 
 /**
- * A price band between two times, the example overlay for gaps (#18) and target zones (#21).
+ * A price band between two times, without a name of its own (the label layout's), the example overlay for gaps (#18) and target zones (#21).
  * Coordinates are computed in updateAllViews (called on pan and zoom); drawing allocates nothing
  * beyond the rectangles, and the band redraws only when its zones or colours change.
  */
@@ -78,17 +77,6 @@ export class ZonePrimitive implements ISeriesPrimitive {
           }
         },
       )
-      target.useMediaCoordinateSpace(({ context }) => {
-        context.font = `12px ${CHART_FONT}`
-        context.textBaseline = 'middle'
-        for (const { zone, x1, y1, y2 } of rects) {
-          if (!zone.label) continue
-          const height = Math.abs(y2 - y1)
-          const y = height >= 14 ? Math.min(y1, y2) + height / 2 : Math.min(y1, y2) - 8
-          context.fillStyle = colors.tone(zone.tone, zone.opacity ?? 1)
-          context.fillText(zone.label, Math.max(x1, 0) + 6, y)
-        }
-      })
     },
   }
   private readonly view = { zOrder: () => 'bottom' as const, renderer: () => this.renderer }
@@ -188,7 +176,6 @@ function sameZones(a: readonly Zone[], b: readonly Zone[]): boolean {
       z.tone === o.tone &&
       z.fillAlpha === o.fillAlpha &&
       z.opacity === o.opacity &&
-      z.label === o.label &&
       z.minBarSpacing === o.minBarSpacing
     )
   })

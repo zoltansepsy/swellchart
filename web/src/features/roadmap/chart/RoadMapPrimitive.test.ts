@@ -76,20 +76,6 @@ describe('RoadMapPrimitive', () => {
     expect(primitive.hitTest(inside, y(126_199.63) - 80)).toBeNull()
   })
 
-  it.each([
-    ['below', { min: 40_000, max: 60_000 }, [WIDTH - 20, HEIGHT - 18]],
-    ['above', { min: 0, max: 20_000 }, [WIDTH - 20, 18]],
-    ['to the right of', { days: 5 }, [WIDTH - 20, y(33_000) + 10]],
-  ] as const)('points to the active zone %s the view', (_, view, [px, py]) => {
-    const primitive = attach(roadMaps.waiting, view)
-    expect(primitive.hitTest(px, py)?.externalId).toBe(pillId(1))
-  })
-
-  it('points to nothing on a cancelled map', () => {
-    const primitive = attach(roadMaps.cancelled, { min: 40_000, max: 60_000 })
-    expect(primitive.hitTest(WIDTH - 20, HEIGHT - 18)).toBeNull()
-  })
-
   it('asks for its own price range only while the whole map is shown', () => {
     expect(attach(roadMaps.waiting).autoscaleInfo()).toBeNull()
     expect(attach(roadMaps.waiting, { whole: true }).autoscaleInfo()?.priceRange).toEqual({

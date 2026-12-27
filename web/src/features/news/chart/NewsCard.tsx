@@ -18,6 +18,7 @@ export function NewsCard({
   marks,
   asOf,
   officialOnly,
+  since,
   style,
   focus,
   onClose,
@@ -26,6 +27,8 @@ export function NewsCard({
   marks: readonly NewsMark[]
   asOf: string
   officialOnly: boolean
+  /** From when on the marks are complete. */
+  since: string | null
   style: CSSProperties
   focus: boolean
   onClose: () => void
@@ -98,7 +101,9 @@ export function NewsCard({
           and {more} more
         </Link>
       )}
-      <p className="text-muted-foreground">Context, not a signal.</p>
+      <p className="text-muted-foreground">
+        {since && `News marks start ${formatClock(since, now)}. `}Context, not a signal.
+      </p>
     </div>
   )
 }

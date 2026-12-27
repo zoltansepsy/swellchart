@@ -17,7 +17,8 @@ export const instrumentsQuery = queryOptions({
 
 /**
  * A market whose feed has never delivered a bar is not listed: there is nothing to show of it.
- * With no market that has one (a new set-up), all are.
+ * With no market that has one (a new set-up), all are. For lists and pickers only: a market that
+ * is switched off has no feed but keeps its history, which gaps and names still need.
  */
 export function withData(list: Instrument[]): Instrument[] {
   const listed = list.filter((i) => i.last_bar_close !== null)
@@ -26,6 +27,11 @@ export function withData(list: Instrument[]): Instrument[] {
 
 /** The watched instruments in id order, each with its feed status. */
 export function useInstruments() {
+  return useQuery(instrumentsQuery)
+}
+
+/** Those to offer for choosing (`withData`). */
+export function useListedInstruments() {
   return useQuery({ ...instrumentsQuery, select: withData })
 }
 
@@ -91,6 +97,13 @@ export function instrumentDetail(i: Named): string {
   return ownName(i) === null ? instrumentLabel(i) : `${i.symbol}, ${instrumentLabel(i)}`
 }
 
+/** The fewest words that still say which market: "BTCUSDT", "Ether spot", "S&P 500 futures". */
+export function shortName(i: Named): string {
+  if (ownName(i) === null) return i.symbol
+  const kind = i.venue === 'cme' ? 'futures' : i.kind
+  return `${PLAIN_NAMES[i.symbol]} ${kind}`
+}
+
 /** A market in one line: "BTCUSDT · Binance spot", "Ether, spot (Binance)". */
 export function instrumentName(i: Named): string {
   return ownName(i) ?? `${i.symbol} · ${instrumentLabel(i)}`
@@ -100,8 +113,9 @@ export function instrumentName(i: Named): string {
 export function pickInstrument(current: string | null, list: readonly Instrument[]): string | null {
   if (list.length === 0) return current
   if (current !== null && list.some((i) => i.key === current)) return current
-  if (list.some((i) => i.key === DEFAULT_INSTRUMENT)) return DEFAULT_INSTRUMENT
-  return list[0]!.key
+  const listed = withData([...list])
+  if (listed.some((i) => i.key === DEFAULT_INSTRUMENT)) return DEFAULT_INSTRUMENT
+  return listed[0]!.key
 }
 
 /**

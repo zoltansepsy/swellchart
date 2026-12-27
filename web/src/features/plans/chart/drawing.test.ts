@@ -42,16 +42,25 @@ describe('planDrawing', () => {
     expect(spot.approximate).toBe(true)
   })
 
-  it('tags entry, stop, the near edge of T1 and the liquidation', () => {
-    const tags = planDrawing(plan, 'spot').tags
-    expect(tags.map((t) => [t.id, t.label, t.priority])).toEqual([
-      ['plan-entry', 'Entry ≈', 10],
-      ['plan-stop', 'Stop ≈', 10],
-      ['plan-t1', 'T1 ≈', 10],
-      ['plan-liq', 'Liq ≈', 10],
+  it('names entry, stop, liquidation and every target at its near edge', () => {
+    const levels = planDrawing(plan, 'spot').levels
+    expect(levels.map((l) => [l.id, l.text, l.rank, l.keep])).toEqual([
+      ['plan:101:entry', '≈ Plan entry', 7, false],
+      ['plan:101:stop', '≈ Plan stop', 6, true],
+      ['plan:101:liq', '≈ Plan liquidation', 8, false],
+      ['plan:101:t1', expect.stringMatching(/^≈ Plan target 1, \d\.\dR$/), 9, false],
+      ['plan:101:t2', expect.stringMatching(/^≈ Plan target 2, \d\.\dR$/), 9, false],
+      ['plan:101:t3', expect.stringMatching(/^≈ Plan target 3, \d\.\dR$/), 9, false],
     ])
-    expect(planDrawing(plan, 'perp').tags[2]?.price).toBe(101_200)
-    expect(planDrawing(fixtureShortPlan(), 'perp').tags[2]?.price).toBe(94_300)
+    expect(levels[3]!.short).toBe('≈ Plan target 1')
+    const perp = planDrawing(plan, 'perp').levels
+    expect(perp.map((l) => l.text).slice(0, 3)).toEqual([
+      'Plan entry',
+      'Plan stop',
+      '≈ Plan liquidation',
+    ])
+    expect(perp[3]!.price).toBe(101_200)
+    expect(planDrawing(fixtureShortPlan(), 'perp').levels[3]!.price).toBe(94_300)
   })
 
   it('fits the entry, stop and first target, not the liquidation or later targets', () => {

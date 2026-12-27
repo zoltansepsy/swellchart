@@ -6,7 +6,6 @@ import { createChartStore } from '@/features/chart/chartStore'
 import type { ChartColors } from '@/features/chart/colors'
 import { ChartController } from '@/features/chart/controller'
 import { ChartContext, type ChartContextValue } from '@/features/chart/overlays/context'
-import { PriceTagLayer } from '@/features/chart/overlays/priceTags'
 import { PlanLayer } from '@/features/plans/chart/PlanLayer'
 import { PlanPrimitive } from '@/features/plans/chart/PlanPrimitive'
 import type { Timeframe } from '@/lib/contract'
@@ -105,7 +104,7 @@ function mount(
     store,
     readoutSlots: controller.readoutSlots,
     summaryLines: controller.summaryLines,
-    tags: controller.tags,
+    marks: controller.marks,
     timeToX: (t) => controller.timeToX(t),
   }
   const view = render(
@@ -158,15 +157,22 @@ afterEach(() => {
 })
 
 describe('PlanLayer on the real library', () => {
-  it('draws only the selected plan, with its tags and summary', () => {
-    const set = vi.spyOn(PriceTagLayer.prototype, 'set')
+  it('draws only the selected plan, with its names and summary', () => {
     const m = mount()
+    const set = vi.spyOn(m.controller.labels, 'setLevels')
     expect(m.attached()).toBe(0)
     select()
     expect(m.attached()).toBe(1)
-    const tags = set.mock.calls.find(([owner]) => owner === 'plans')![1]
-    expect(tags.map((t) => t.label)).toEqual(['Entry', 'Stop', 'T1', 'Liq'])
-    expect(tags[0]?.price).toBe(plan.entry.price.perp)
+    const levels = set.mock.calls.find(([owner]) => owner === 'plans')![1]
+    expect(levels.map((l) => l.text.replace(/,.*/, ''))).toEqual([
+      'Plan entry',
+      'Plan stop',
+      '≈ Plan liquidation',
+      'Plan target 1',
+      'Plan target 2',
+      'Plan target 3',
+    ])
+    expect(levels[0]?.price).toBe(plan.entry.price.perp)
     expect(m.controller.summaryLines.getSnapshot().get('plans')).toMatch(/^Trade plan 101 drawn/)
   })
 
@@ -191,11 +197,11 @@ describe('PlanLayer on the real library', () => {
   })
 
   it('draws spot equivalents on the analysed series', () => {
-    const set = vi.spyOn(PriceTagLayer.prototype, 'set')
-    mount(SPOT)
+    const m = mount(SPOT)
+    const set = vi.spyOn(m.controller.labels, 'setLevels')
     select()
-    const tags = set.mock.calls.find(([owner]) => owner === 'plans')![1]
-    expect(tags[0]).toMatchObject({ price: plan.entry.price.spot, label: 'Entry ≈' })
+    const levels = set.mock.calls.find(([owner]) => owner === 'plans')![1]
+    expect(levels[0]).toMatchObject({ price: plan.entry.price.spot, text: '≈ Plan entry' })
   })
 
   it.each([

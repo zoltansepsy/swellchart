@@ -10,7 +10,7 @@ import {
   instrumentTitle,
   isBitcoin,
   plainName,
-  useInstruments,
+  useListedInstruments,
 } from '@/features/instruments/instruments'
 import type { Instrument } from '@/lib/market'
 import { cn } from '@/lib/utils'
@@ -34,7 +34,7 @@ function groups(list: Instrument[]) {
 
 /** The watched instruments, Bitcoin first. Choosing one sets it for the chart and every screen. */
 export function WatchList({ onSelect }: { onSelect?: (key: string) => void }) {
-  const query = useInstruments()
+  const query = useListedInstruments()
   const current = useUi((s) => s.instrument)
   const setInstrument = useUi((s) => s.setInstrument)
 
@@ -79,7 +79,7 @@ export function WatchList({ onSelect }: { onSelect?: (key: string) => void }) {
                       )}
                       <span className="flex min-w-0 flex-1 flex-col">
                         <span className="font-medium">
-                          {isBitcoin(i.symbol) ? (
+                          {instrumentTitle(i) === i.symbol ? (
                             <span className="price">{i.symbol}</span>
                           ) : (
                             instrumentTitle(i)

@@ -2,8 +2,8 @@
 import { formatClock } from '@/lib/format'
 import type { NewsMark, NewsMarks } from '@/lib/news'
 
-/** No two glyphs are closer than this, so that they stay readable at every zoom. */
-export const MIN_SPACING = 28
+/** No two marks are closer than this: their names, such as "31 news", do not touch. */
+export const MIN_SPACING = 64
 
 /** The bars of a cell: the smallest power of two that is at least `MIN_SPACING` pixels wide. */
 export function barsPerCell(barSpacing: number): number {

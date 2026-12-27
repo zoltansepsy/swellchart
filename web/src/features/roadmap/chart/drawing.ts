@@ -8,19 +8,12 @@ import {
   type RoadPath,
   type StageBox,
 } from '@/features/roadmap/chart/layout'
-import {
-  arrow,
-  headingText,
-  priceText,
-  shortPrice,
-  stateText,
-  windowText,
-  zoneText,
-} from '@/features/roadmap/text'
+import { label as termLabel } from '@/features/help/terms'
+import { headingText, stateText, windowText, zoneText } from '@/features/roadmap/text'
 import type { RoadMap } from '@/lib/roadMaps'
 
 export interface DrawnStage extends StageBox {
-  /** "1 ↓ 31,000–33,000", and with short prices for a narrow pane. */
+  /** "Stage 1: 31,000–33,000", and its number alone for a narrow pane. */
   label: string
   short: string
   window: string | null
@@ -31,33 +24,29 @@ export interface RoadDrawing {
   stages: DrawnStage[]
   path: RoadPath
   /** The levels that would cancel the map, or the one that did. */
-  cancels: { price: number; label: string }[]
+  cancels: { price: number; side: 'above' | 'below' }[]
   /** The price range to scale to while the whole map is shown; null: leave the scale alone. */
   autoscale: { min: number; max: number } | null
 }
 
 function cancelLines(map: RoadMap): RoadDrawing['cancels'] {
-  const line = (price: number, side: 'above' | 'below') => ({
-    price,
-    label: `Cancelled ${side} ${priceText(price)}`,
-  })
-  if (map.cancelled) return [line(map.cancelled.price, map.cancelled.side)]
+  if (map.cancelled) return [{ price: map.cancelled.price, side: map.cancelled.side }]
   const above = map.active?.cancel_above
   const below = map.active?.cancel_below
   return [
-    ...(above ? [line(above.price, 'above')] : []),
-    ...(below ? [line(below.price, 'below')] : []),
+    ...(above ? [{ price: above.price, side: 'above' as const }] : []),
+    ...(below ? [{ price: below.price, side: 'below' as const }] : []),
   ]
 }
 
 export function roadDrawing(map: RoadMap, last: PathPoint, whole: boolean): RoadDrawing {
   const stages = stageBoxes(map, last.time).map((box, i) => {
     const stage = map.stages[i]!
-    const head = `${box.number} ${arrow(box.direction)}`
+    const name = `${termLabel('stage')} ${box.number}`
     return {
       ...box,
-      label: `${head} ${zoneText(stage)}`,
-      short: `${head} ${zoneText(stage, shortPrice)}`,
+      label: `${name}: ${zoneText(stage)}`,
+      short: name,
       window: windowText(stage.window_from, stage.window_to),
     }
   })
@@ -85,3 +74,5 @@ export function roadSummary(map: RoadMap): string {
   const where = stage ? `, ${headingText(stage)}` : ''
   return `Road map ${map.name}: ${stateText(map)}${where}.`
 }
+
+export const cancelId = (mapId: number, side: 'above' | 'below') => `roadmap:${mapId}:${side}`
