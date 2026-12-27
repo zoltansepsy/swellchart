@@ -4,7 +4,7 @@ import { useStore } from 'zustand'
 import { CLICK_ORDER, useClickTarget, useClickWatch } from '@/features/chart/clickTarget'
 import { findMark, type MarkSource } from '@/features/chart/overlays/marks'
 import { useChart, useCloseOnPan, useRegistry } from '@/features/chart/overlays/hooks'
-import { useChartList } from '@/features/chart/overlays/chartListStore'
+import { useChartList } from '@/stores/chartList'
 
 // The card and the list load with the first mark that is asked about.
 const ChartHint = lazy(() => import('@/features/chart/overlays/ChartHint'))

@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ChartMarks, HOVER_DELAY } from '@/features/chart/overlays/ChartMarks'
-import { useChartList } from '@/features/chart/overlays/chartListStore'
+import { useChartList } from '@/stores/chartList'
 import { ChartContext } from '@/features/chart/overlays/context'
 import type { MarkSource } from '@/features/chart/overlays/marks'
 import { fixtureBars } from '@/test/candles'

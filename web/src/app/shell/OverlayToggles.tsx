@@ -1,6 +1,6 @@
 import { Button } from '@/components/ui/button'
 import { useAccountConnected } from '@/features/account/queries'
-import { useChartList } from '@/features/chart/overlays/chartListStore'
+import { useChartList } from '@/stores/chartList'
 import { useUi } from '@/stores/ui'
 
 /**

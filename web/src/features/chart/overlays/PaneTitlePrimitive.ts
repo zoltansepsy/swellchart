@@ -10,11 +10,13 @@ export class PaneTitlePrimitive implements IPanePrimitive {
     zOrder: () => 'top' as const,
     renderer: (): IPrimitivePaneRenderer => ({
       draw: (target: DrawTarget) => {
-        target.useMediaCoordinateSpace(({ context }) => {
+        target.useMediaCoordinateSpace(({ context, mediaSize }) => {
           context.font = `12px ${CHART_FONT}`
           context.fillStyle = this.color
           context.textBaseline = 'top'
-          context.fillText(this.text, 8, 6)
+          // A narrow chart keeps the name without what follows it.
+          const fits = context.measureText(this.text).width <= mediaSize.width / 2
+          context.fillText(fits ? this.text : this.text.split(/[,:]/)[0]!, 8, 6)
         })
       },
     }),

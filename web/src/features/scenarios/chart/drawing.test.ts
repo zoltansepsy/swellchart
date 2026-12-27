@@ -220,7 +220,7 @@ describe('texts', () => {
     expect(D(`scn|${first.scenario_id}|w2`)).toEqual(['Wave (3)', price, 'provisional'])
     expect(D(`scn|${first.scenario_id}|w0`)).toEqual(['Wave (1)', price])
     expect(D(`scn|${first.scenario_id}|line`)).toEqual([
-      expect.stringMatching(/^1 · Impulse (up|down)$/),
+      expect.stringMatching(/^Count 1 · Impulse (up|down)$/),
       expect.stringMatching(/^\d+%$/),
       'click to inspect',
     ])

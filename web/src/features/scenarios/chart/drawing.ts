@@ -286,7 +286,7 @@ export function describeObject(
   const { part } = parsed
   if (part === 'line')
     return [
-      `${s.rank ?? '·'} · ${scenarioTitle(s)}`,
+      s.rank === null ? scenarioTitle(s) : `Count ${s.rank} · ${scenarioTitle(s)}`,
       likelihoodText(s.relative_confidence),
       'click to inspect',
     ]
