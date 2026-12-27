@@ -27,7 +27,7 @@ interface Props {
 
 function Figure({ name, children }: { name: string; children: ReactNode }) {
   return (
-    <div className="flex min-w-0 flex-col gap-1">
+    <div className="flex grow basis-20 flex-col gap-1">
       <dt className="text-xs text-muted-foreground">{name}</dt>
       <dd className="price whitespace-nowrap">{children}</dd>
     </div>
@@ -78,7 +78,7 @@ export function GapCards({ gaps, selectedId, onSelect, instruments, asOf }: Prop
                   <StatusLabel gap={g} />
                 </span>
               </div>
-              <dl className="grid grid-cols-3 gap-x-2">
+              <dl className="flex flex-wrap gap-x-2 gap-y-3">
                 {spot ? (
                   <Figure name={`${label('fills-at')}, spot`}>
                     ≈ {formatPrice(spot.fill_target, decimals)}
