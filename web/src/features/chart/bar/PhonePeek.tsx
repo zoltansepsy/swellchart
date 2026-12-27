@@ -51,7 +51,7 @@ function Chips({ scenarios }: { scenarios: ChartScenarios }) {
       onValueChange={choose}
       orientation="horizontal"
       loop
-      className="flex min-w-0 flex-1 items-center gap-1"
+      className="flex items-center gap-1"
     >
       {chips.map((s) => (
         <RadioGroup.Item
@@ -140,8 +140,14 @@ export function PhonePeek({
   return (
     <>
       {levels && <Levels levels={levels} onOpen={onCount} />}
-      <div data-testid="phone-peek" className="flex min-h-12 items-center gap-2 border-t px-3">
-        <Chips scenarios={scenarios} />
+      <div data-testid="phone-peek" className="flex items-end gap-2 border-t px-3 py-1">
+        {/* A name for the chips' numbers. */}
+        <dl className="min-w-0 flex-1">
+          <dt className="text-xs text-muted-foreground">Wave counts, share of the ranking</dt>
+          <dd>
+            <Chips scenarios={scenarios} />
+          </dd>
+        </dl>
         {details}
       </div>
     </>

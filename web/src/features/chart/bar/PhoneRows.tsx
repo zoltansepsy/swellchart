@@ -207,7 +207,7 @@ export function PhoneRows({
         : chosen
           ? shortPhrase(chosen)
           : scenarios.status === 'success'
-            ? `none on ${timeframe} yet`
+            ? `none on ${timeframe}`
             : ''
 
   const open = () => setSheet(true)

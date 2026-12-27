@@ -517,6 +517,8 @@ export class ChartController {
   setCompactVolume(on: boolean) {
     if (this.destroyed || on === this.compactVolume) return
     this.compactVolume = on
+    // In a low pane the library's logo, bottom left, would lie over the volume title.
+    this.titles[0]?.setRight(on)
     this.applyPaneVisibility()
     if (on) return this.fitVolume()
     const panes = this.chart.panes()
