@@ -22,7 +22,7 @@ function NextRelease({ data, now }: { data: Releases; now: number }) {
   if (!main) return null
   const others = next.filter((r) => r.event !== main.event)
   return (
-    <div className="flex flex-col gap-0.5">
+    <div className="flex flex-col gap-0.5 border-t pt-2">
       <p className="text-xs text-muted-foreground">
         <Hint term="release">Next release</Hint>
       </p>
@@ -36,8 +36,9 @@ function NextRelease({ data, now }: { data: Releases; now: number }) {
       {others.length > 0 && (
         <ul className="text-xs text-muted-foreground">
           {others.map((r) => (
-            <li key={r.event}>
-              {RELEASE_NAMES[r.event]}{' '}
+            // Name on the left, time on the right: never read as one word.
+            <li key={r.event} className="flex flex-wrap justify-between gap-x-3">
+              <span>{RELEASE_NAMES[r.event]}</span>{' '}
               <span className="price">
                 {releaseTime(r, now)} {zoneName(r.ts)}
               </span>
@@ -87,7 +88,7 @@ export function ContextCard() {
       <h2 className="px-1 text-xs text-muted-foreground">
         <Hint term="market-mood">{label('market-mood')}</Hint>
       </h2>
-      <div className="flex flex-col gap-1.5 px-1">
+      <div className="flex flex-col gap-2 px-1">
         <div className="flex items-center gap-1">
           <p className="text-xs text-muted-foreground">Context, not a signal.</p>
           <AboutReadings />

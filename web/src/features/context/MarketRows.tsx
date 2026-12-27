@@ -38,7 +38,7 @@ function Row<Word extends CrowdWord | VolatilityWord>({
   notes: string[]
 }) {
   return (
-    <div role="group" aria-label={label(term)} className="flex flex-col">
+    <div role="group" aria-label={label(term)} className="flex flex-col border-t pt-2">
       <p className="text-xs text-muted-foreground">
         <Hint term={term}>{label(term)}</Hint>
       </p>
