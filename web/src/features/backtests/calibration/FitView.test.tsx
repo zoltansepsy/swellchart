@@ -126,10 +126,12 @@ describe('a fit', () => {
     )
     await userEvent.click(applyWeights())
     const dialog = screen.getByRole('alertdialog')
-    const momentum = await within(dialog).findByRole('row', { name: /Momentum/ })
-    expect(momentum).toHaveTextContent('Momentum32')
+    const momentum = await within(dialog).findByRole('row', { name: /Momentum agrees/ })
+    expect(momentum).toHaveTextContent('Momentum agrees32')
     // The tuned set does not name it, so it goes back to 1.
-    expect(within(dialog).getByRole('row', { name: /Channel/ })).toHaveTextContent('Channel21')
+    expect(within(dialog).getByRole('row', { name: /Stays inside its channel/ })).toHaveTextContent(
+      'Stays inside its channel21',
+    )
   })
 
   it('says that nothing changes when the tuned weights are already in force', async () => {

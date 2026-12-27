@@ -1,7 +1,8 @@
 import type { ScenarioDetail, ScenarioEvent } from '@/features/scenarios/api'
 import { levelText, likelihoodText, statusLabel, triggerWord } from '@/features/scenarios/format'
-import { capitalize, formatBasis, formatWaveRefs } from '@/features/scenarios/notation'
+import { capitalize, formatWaveRefs } from '@/features/scenarios/notation'
 import type { Degree, Scenario, ScenarioStatus } from '@/lib/contract'
+import { basisWords, ruleWords, type Side } from '@/features/scenarios/plain'
 import { formatPrice } from '@/lib/format'
 
 export type Change =
@@ -100,11 +101,11 @@ export function describeChange(c: Change, degree: Degree, decimals: number): str
     case 'position':
       return capitalize(formatWaveRefs(c.to, degree))
     case 'invalidation':
-      return `Invalidation moved from ${levelText(c.from, decimals)} to ${levelText(c.to, decimals)}`
+      return `Invalid level moved from ${levelText(c.from, decimals)} to ${levelText(c.to, decimals)}`
     case 'targets':
       return 'Targets changed'
     case 'likelihood':
-      return `Likelihood ${c.to > c.from ? 'rose' : 'fell'} from ${likelihoodText(c.from)} to ${likelihoodText(c.to)}`
+      return `Share of the ranking ${c.to > c.from ? 'rose' : 'fell'} from ${likelihoodText(c.from)} to ${likelihoodText(c.to)}`
   }
 }
 
@@ -116,8 +117,10 @@ export function describeScenarioEvent(
   e: ScenarioEvent,
   degree: Degree,
   decimals: number,
+  side: Side,
 ): string | null {
   const p = e.payload
+  const inWords = (rule: string) => capitalize(formatWaveRefs(ruleWords(rule, side), degree))
   switch (e.type) {
     case 'target_hit': {
       const low = num(p.low)
@@ -127,8 +130,8 @@ export function describeScenarioEvent(
         low !== null && high !== null
           ? `${formatPrice(low, decimals)}–${formatPrice(high, decimals)}`
           : null
-      const parts = [zone, basis ? formatBasis(basis, degree) : null].filter(Boolean)
-      return parts.length > 0 ? `Target reached: ${parts.join(' · ')}` : 'Target reached'
+      const parts = [zone, basis ? basisWords(basis, degree) : null].filter(Boolean)
+      return parts.length > 0 ? `Target reached: ${parts.join(', ')}` : 'Target reached'
     }
     case 'invalidated': {
       const price = num(p.price)
@@ -136,19 +139,20 @@ export function describeScenarioEvent(
       const trigger =
         p.trigger === 'close_beyond' || p.trigger === 'trade_through' ? p.trigger : null
       const at = price !== null ? ` at ${formatPrice(price, decimals)}` : ''
-      const why = rule ? `: ${formatWaveRefs(rule, degree)}` : ''
       const how = trigger ? ` (${triggerWord(trigger)})` : ''
-      return `Invalidated${at}${why}${how}`
+      return `Invalidated${at}${how}${rule ? `. ${inWords(rule)}` : ''}`
     }
     case 'completed':
       return 'Completed'
     case 'superseded': {
+      const price = num(p.price)
+      const at = price !== null ? ` at ${formatPrice(price, decimals)}` : ''
       if (p.reason === 'wave_extended') {
         const rule = str(p.rule)
-        return rule ? `Replaced: ${formatWaveRefs(rule, degree)}` : 'Replaced by a longer count'
+        return rule ? `Replaced${at}. ${inWords(rule)}` : `Replaced${at} by a longer count`
       }
-      if (p.reason === 'wick') return 'Replaced (wick through the level)'
-      return 'Replaced'
+      if (p.reason === 'wick') return `Replaced${at} (wick through the level)`
+      return `Replaced${at}`
     }
     case 'created':
     case 'rescored':

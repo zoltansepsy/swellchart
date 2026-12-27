@@ -134,7 +134,7 @@ export const RISK_PAGE: FormPage = {
         {
           path: 'risk.default_holding_days_for_funding',
           label: 'Holding time for funding',
-          help: 'Used when a scenario has no time projection.',
+          help: 'Used when a wave count has no time projection.',
           kind: 'number',
           unit: 'days',
           gt: 0,
@@ -237,7 +237,7 @@ export const ALERTS_PAGE: FormPage = {
         },
         {
           path: 'alerts.scenario_invalidated_top_n',
-          label: 'Scenario invalidated',
+          label: 'Wave count invalidated',
           help: 'For the top N counts per timeframe. 0 turns it off.',
           kind: 'integer',
           unit: 'top per timeframe',

@@ -295,7 +295,7 @@ Each guideline returns 0 to 1. Fibonacci closeness uses s = exp(−(Δ/σ)²), w
 | All | Fit with parent | The count fits as a subwave of an active higher-degree scenario |
 | All | Gap confluence | An open gap or FVG sits in a target zone |
 
-Score = weighted mean of the guideline scores minus penalties. Relative confidence among competing counts on the same timeframe = softmax(score / T) over the stored top 20 counts on that timeframe, with T = 0.1 by default, labelled in the UI as “relative likelihood among current counts” until calibrated.
+Score = weighted mean of the guideline scores minus penalties. Relative confidence among competing counts on the same timeframe = softmax(score / T) over the stored top 20 counts on that timeframe, with T = 0.1 by default, labelled in the UI as the count’s “share of the ranking”, “a ranking, not a probability” (with a calibration, the measured figure stands beside it).
 
 Every check that uses confidence reads the confidence of scenarios on their own timeframe, never a tree’s combined score. Plan filters use the scenario the plan trades; the opposing check adds up the scenarios on the parent timeframe.
 
@@ -495,12 +495,12 @@ Include a colour-blind palette switch (blue and orange instead of green and red)
 | --- | --- |
 | Desktop, 1280 px and up | Left rail: watchlist and timeframes. Centre: chart. Right inspector: the selected scenario, plan or gap. Bottom drawer: gap ledger, plans and news. Copilot in a right-hand drawer. |
 | Tablet, 768 to 1279 px | Chart plus one collapsible side panel. |
-| Phone, under 768 px | Full-width chart; bottom tab bar (Chart, Scenarios, Plans, Gaps, Copilot); details in draggable bottom sheets; turning to landscape opens a full-screen chart. |
+| Phone, under 768 px | Full-width chart; bottom tab bar (Chart, Wave counts, Plans, Gaps, Copilot); details in draggable bottom sheets; turning to landscape opens a full-screen chart. |
 
 ### Interaction
 
 - Command palette (Ctrl or ⌘ + K): jump to an instrument, timeframe, scenario or gap, or ask the copilot.
-- Shortcuts: 1 to 5 switch timeframe, \[ and \] cycle scenarios, G toggles gaps, F toggles FVGs.
+- Shortcuts: 1 to 5 switch timeframe, \[ and \] cycle wave counts, G toggles gaps, F toggles FVGs.
 - Selecting a scenario card highlights it on the chart; selecting a gap or plan row scrolls the chart to it.
 - Each plan card has a **risk ruler**: one horizontal scale showing liquidation, stop, entry and targets in true proportion, so a cramped stop or a close liquidation is obvious before reading any number. Its levels are named in full words in two rows that never touch; names are placed for the ruler’s measured width, each at its own mark, with a short tick where that is not plain. Liquidation, stop and entry are always named; a target without room is named under the ruler as not named there.
 - The **plan card** reads from the top: side, market, plan number, status and expiry; one box with every warning; the member's own position at Bybit on a taken plan; the ruler; eight named figures (entry, stop, target 1, reward to risk, planned risk, size, liquidation, leverage); then folds (further targets, the same prices on spot, fees and funding, why this entry and stop, all open; how to manage it, closed), the journal, the buttons and the note that it is analysis, not advice. A warning is never inside a fold. Beside the member's own figures ("Your stop"), the plan's say "Plan stop"; converted prices say "≈ Plan stop". An account that is not isolated is named by its mode. A closed, expired or dismissed plan keeps its warnings under "Warnings when the plan was made", without an alarm. Prices are in the quote coin per base coin and the card says so once.
@@ -519,6 +519,26 @@ One word per thing, in every view and on every screen (#132). `features/help/ter
 - **`Fold`** is a title with its main value; one press opens it, and the choice stays until the app is reloaded; a warning stays in sight when it is closed. **`IconButton`** shows its name and key on hover and keyboard focus, not on touch.
 - **Screen readers:** the ? is named "What is …?"; "≈" and arrows are read as words.
 
+### Wave counts in plain words
+
+`features/scenarios/plain.ts` turns a count into words, for the list and the details, and for the rows above the chart once they are built. It says what the app reads and where that is wrong, never what price is going to do.
+
+| Count | Phrase |
+| --- | --- |
+| Impulse or diagonal, wave 1, 3 or 5 | “Going up, wave 3 of 5” (or down) |
+| The same, wave 2 or 4 | “Going down, pause in wave 4 of 5” |
+| Zigzag or flat | “Correction down, wave C of A, B, C” |
+| Triangle | “Sideways triangle, wave D of A to E” |
+| Combination | “Sideways correction, second part” |
+| Finished | “Move up finished” (with “its correction still running” while the app follows it) or “Correction finished” |
+
+- **The sentence** is “The app reads this as going up, wave 3 of 5; it is wrong if price trades below …” (or “if a candle closes below …”, as the count's trigger says; “at or below” where touching is enough, as in the engine). A level at or below zero is said to be missing, and an invalidated or superseded count is one the app no longer reads so.
+- **The last close** is the newest candle that is not flagged as a spike. It is polled every minute and refreshed by a wave count event. Only a close at or after the count's `as_of` can pass a level (“The app checks the count again at its next analysis”) or a target (“Already passed”).
+- **An ended count** says at the top when, why and at which level it ended, is “Not ranked any more”, and shows what proved it wrong only when it was invalidated.
+- **The rule** is written as people speak (“Wave (5) may not go below the end of wave (4)”), a target of another candle length as “On 1 day candles: …”.
+- **The side** of the invalid level follows the engine: against the count's direction, except for a finished pattern and for waves C and E of a triangle.
+- **The share** of a count is a ranking, not a probability; that is written once per list and in every count's details, and never folded away. The score is written “0.66 of 1”, a measured figure with what it counted and its cases (“43% reached target 1 (214 cases)”).
+
 ### Frontend stack
 
 React with TypeScript and Vite; Tailwind CSS with shadcn/ui on Radix primitives; Motion (formerly Framer Motion) for transitions; TanStack Query for server state; Zustand for UI state; cmdk for the command palette; supabase-js for sign-in and Realtime; deployed on Vercel; Storybook for every component.
@@ -533,7 +553,7 @@ React with TypeScript and Vite; Tailwind CSS with shadcn/ui on Radix primitives;
 ### Screens
 
 1. **Chart.** Candles with every overlay described under Chart design, each one toggleable. Instrument, timeframe and scenario pickers; the top five scenarios with confidence bars.
-2. **Scenarios.** List per timeframe with pattern, position, invalidation, targets, score breakdown and snapshot history (“how this count evolved”). An Explain button opens the copilot on that scenario.
+2. **Wave counts** (at `/scenarios`). One card per count of a candle length: its name and place, its plain sentence, the invalid level, targets 1 and 2 and its share of the ranking; all stored counts, the five on the chart first. The details give the sentence, the levels, the place in the ranking, what would prove it wrong, and folds for all targets, why this score, the larger and smaller waves and how the count changed. An Explain button opens the copilot on that count.
 3. **Gaps.** Two tabs: "Open gaps" and "How often they fill".
    - Desktop and tablet show a table: market by its plain name, kind of gap, date, "Fills at, CME", "Fills at, spot", "Away from price", status, "Filled so far" and "Open for" ("Appeared" when filled gaps are listed too). Where the table has less room it loses the time and the fill bar and lets words wrap; with less still, and on phones, there is one card per gap ("S&P 500 gap, 18 Dec"), each figure under its name, with "above" or "below" next to the distance; the card with a spot price names the CME price in its sentence. The fair value gap table heads the kind column "Candle length". A gap whose fill is not computed yet is not called open: "Appeared 30 days ago".
    - The CME price and the spot price are always named as such. "Away from price" is measured on the gap's own market; the line above the list says so, with the time of each market's price and how late it arrives, once for markets that share both. "Furthest away" in the details is a distance from the gap's edge, with its unit.
@@ -553,7 +573,7 @@ The **watch list** lists Bitcoin first and then the other markets by their plain
 | --- | --- |
 | New trade plan passing filters | On |
 | Price enters a plan’s entry zone | On |
-| Scenario invalidated, with the new top count | On for the top 2 per timeframe |
+| Wave count invalidated, with the new top count | On for the top 2 per timeframe |
 | Target zone reached | On |
 | CME gap partially or fully filled | On |
 | New primary gap formed (weekend, holiday or Saturday window) | On, above minimum size |

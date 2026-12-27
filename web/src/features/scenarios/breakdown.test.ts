@@ -20,8 +20,11 @@ describe('breakdownRows', () => {
       'fit_with_parent',
       'gap_confluence',
     ])
-    expect(guidelines[0]!.label).toBe('Wave 2 retracement')
-    expect(penalties.map((r) => r.label)).toEqual(['Running flat', 'Soft invalidation'])
+    expect(guidelines[0]!.label).toBe('Wave 2 pulled back a usual amount')
+    expect(penalties.map((r) => r.label)).toEqual([
+      'Taken off: a rare kind of flat',
+      'Taken off: a candle closed past a warning level',
+    ])
   })
   it('labels the guidelines of the diagonals, triangles and combinations', () => {
     const { guidelines } = breakdownRows({
@@ -31,10 +34,10 @@ describe('breakdownRows', () => {
       subdivision: 1,
     })
     expect(guidelines.map((r) => [r.key, r.label])).toEqual([
-      ['subdivision', 'Subwave structure'],
-      ['triangle_legs', 'Triangle legs'],
-      ['diagonal_retrace', 'Diagonal waves 2 and 4'],
-      ['combination_legs', 'Combination legs'],
+      ['subdivision', 'Smaller waves fit'],
+      ['triangle_legs', 'The swings get smaller'],
+      ['diagonal_retrace', 'Waves 2 and 4 fit a wedge'],
+      ['combination_legs', 'The parts have similar size'],
     ])
   })
   it('humanises unknown keys and puts them last, alphabetically', () => {
@@ -44,7 +47,11 @@ describe('breakdownRows', () => {
       channel: 0.5,
       penalty_odd_case: -0.2,
     })
-    expect(guidelines.map((r) => r.label)).toEqual(['Channel', 'Alpha thing', 'Zeta thing'])
-    expect(penalties[0]!.label).toBe('Odd case')
+    expect(guidelines.map((r) => r.label)).toEqual([
+      'Stays inside its channel',
+      'Alpha thing',
+      'Zeta thing',
+    ])
+    expect(penalties[0]!.label).toBe('Taken off: odd case')
   })
 })

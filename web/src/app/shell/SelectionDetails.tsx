@@ -6,13 +6,13 @@ import { EmptyState } from '@/components/EmptyState'
 import { CardSkeleton } from '@/components/Skeletons'
 import { useUi } from '@/stores/ui'
 
-/** The details of the selected scenario, plan or gap. */
+/** The details of the selected wave count, plan or gap. */
 export function SelectionDetails() {
   const selection = useUi((s) => s.selection)
   if (!selection)
     return (
       <EmptyState compact icon={MousePointerClick} title="Nothing selected">
-        Choose a scenario, plan or gap to see its details here.
+        Choose a wave count, plan or gap to see its details here.
       </EmptyState>
     )
   const { Component } = DETAIL_VIEWS[selection.kind]

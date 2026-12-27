@@ -8,12 +8,14 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test'
 
 import { openStory } from './helpers.ts'
 import { collect } from './text/collect.ts'
+import { oldWords } from './text/old-words.ts'
 import { record } from './text/record.ts'
 import { compare, entries, findings, type Finding, type Known } from './text/rules.ts'
 
 interface Story {
   id: string
   type: string
+  tags?: string[]
 }
 
 const read = (path: string): unknown =>
@@ -33,6 +35,8 @@ const HEIGHTS: Record<number, number> = {
   1920: 1080,
 }
 const EVERY_STORY = [390, 1440]
+/** Stories that force the desktop layout: the app never shows it in a phone's window. */
+const DESKTOP_ONLY = 'desktop-only'
 /** The dense chart stories are also looked at here, and zoomed in and out. */
 const DENSE_ONLY = [360, 768, 1280, 1920]
 /** These write a new number every second: they are looked at as they first appear. */
@@ -46,10 +50,10 @@ interface Case {
   width: number
   zoom?: keyof typeof ZOOM
 }
-const cases: Case[] = stories.flatMap(({ id }) => {
+const cases: Case[] = stories.flatMap(({ id, tags }) => {
   const dense = id.startsWith('chart-dense--')
   const at = (width: number): Case => ({ key: `${id}@${width}`, story: id, width })
-  if (!dense) return EVERY_STORY.map(at)
+  if (!dense) return EVERY_STORY.filter((w) => w > 390 || !tags?.includes(DESKTOP_ONLY)).map(at)
   return [
     ...[...EVERY_STORY, ...DENSE_ONLY].map(at),
     ...EVERY_STORY.flatMap((width) =>
@@ -164,6 +168,8 @@ for (const { key, story, width, zoom } of cases) {
     }
     const found = await look(page, key)
     info.annotations.push({ type: 'texts', description: JSON.stringify(entries(key, found)) })
+    const { items } = await page.evaluate(collect)
+    expect(oldWords(story, items), 'old names (visual/text/old-words.ts)').toEqual([])
     if (update) return
     const { problems, fresh } = compare(key, found, known)
     if (problems.length === 0) return

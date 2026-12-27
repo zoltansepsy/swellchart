@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { TimeframePicker } from '@/app/shell/TimeframePicker'
 import { EmptyState } from '@/components/EmptyState'
 import { ErrorState } from '@/components/ErrorState'
+import { Hint } from '@/components/Hint'
 import { QueryStates } from '@/components/QueryStates'
 import { ListSkeleton } from '@/components/Skeletons'
 import { Button } from '@/components/ui/button'
@@ -20,7 +21,7 @@ import { useUi } from '@/stores/ui'
 
 /** The wave counts of one timeframe: the top five that the chart draws, then the candidates. */
 export function ScenariosScreen({
-  initialShowCandidates = false,
+  initialShowCandidates = true,
 }: {
   initialShowCandidates?: boolean
 }) {
@@ -85,7 +86,8 @@ export function ScenariosScreen({
       <div className="mx-auto flex max-w-3xl flex-col gap-4 p-4">
         <header className="flex flex-col gap-2">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h1 className="text-xl font-semibold">Scenarios</h1>
+            <h1 className="text-xl font-semibold">Wave counts</h1>
+            <Hint term="wave-count" bare />
             {instrument && (
               <span className="text-sm text-muted-foreground">{instrumentName(instrument)}</span>
             )}
@@ -97,9 +99,9 @@ export function ScenariosScreen({
           </div>
           <TimeframePicker />
           <p className="text-xs text-muted-foreground">
-            Bars show relative likelihood among current counts, not probabilities.
+            The shares are a ranking, not a probability: they compare the counts with each other.
             {all?.some((s) => s.calibrated) &&
-              ' “Calibrated” is measured on past counts, with their number (n).'}
+              ' A “measured” figure comes from past cases, with their number.'}
           </p>
         </header>
 
@@ -149,8 +151,8 @@ export function ScenariosScreen({
                       onClick={() => setShowCandidates((v) => !v)}
                     >
                       {showCandidates
-                        ? 'Hide candidates'
-                        : `Show ${candidates.length} more candidates`}
+                        ? 'Hide the other counts'
+                        : `Show ${candidates.length} more counts`}
                     </Button>
                     {showCandidates && (
                       <section
@@ -159,7 +161,7 @@ export function ScenariosScreen({
                         className="flex flex-col gap-2"
                       >
                         <h2 id="candidate-heading" className="text-sm font-medium">
-                          Candidates
+                          More counts
                         </h2>
                         {list(candidates)}
                       </section>
