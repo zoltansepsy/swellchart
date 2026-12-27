@@ -503,6 +503,11 @@ Include a colour-blind palette switch (blue and orange instead of green and red)
 | Tablet, 768 to 1279 px | Chart plus one collapsible side panel. |
 | Phone, under 768 px | Full-width chart; bottom tab bar (Chart, Wave counts, Plans, Gaps, Copilot); details in draggable bottom sheets; turning to landscape opens a full-screen chart. |
 
+**The phone's chart screen.** Nothing lies over the chart. Above it: the price with what it is of and the main count,
+then a row for warnings. Below it: candle lengths, your position, the chosen count's levels, and the counts with
+"Details". Your stop, liquidation and amount at risk, the invalid level, and late or old prices are always on the
+screen. The price scale keeps at least 60% of its height for the candles; reached targets are not drawn.
+
 ### Interaction
 
 - Command palette (Ctrl or ⌘ + K): jump to an instrument, timeframe, scenario or gap, or ask the copilot.

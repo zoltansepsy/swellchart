@@ -3,6 +3,20 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27 · The phone chart: rows around it, nothing over it (#132)
+
+- **Nothing lies over the candles on a phone in portrait.** Price and count stand above the chart, warnings in a
+  row of their own under them; candle lengths, your position, the chosen count's levels and the counts to choose
+  from stand below. This replaces the first step below.
+- **Never hidden:** your own stop, liquidation and amount at risk, the invalid level, late or old prices, and every
+  warning, in words or counted as "1 more warning". The rest is behind "Details".
+- **The scale puts the candles first.** Your stop, entry and next take profit are pulled into the picture only while
+  the candles keep 60% of its height.
+- **Targets the price has already been at leave the chart,** so that they do not look like targets ahead.
+- **A turned phone** shows the price row and the chart.
+- **Not built yet:** "Show on chart", the gap's name with how much is filled, and the first warning on a turned phone.
+- **What would change it:** how the owner finds it on their phone.
+
 ## 2026-12-27 · The phone chart's text leaves the candles, first step (#132)
 
 - **A phone in portrait shows two lines in the chart's corner:** market, price and change, then the count's
