@@ -10,6 +10,7 @@ import { instrumentName, useInstruments } from '@/features/instruments/instrumen
 import { ConnectionStatus } from '@/features/live/ConnectionStatus'
 import { NotificationTray } from '@/features/live/NotificationTray'
 import { modKeyLabel } from '@/lib/platform'
+import { cn } from '@/lib/utils'
 import { useCopilot } from '@/stores/copilot'
 import { useUi } from '@/stores/ui'
 
@@ -23,7 +24,15 @@ function Logo({ withName }: { withName: boolean }) {
 }
 
 /** The market button of tablet and phone: the instrument and timeframe, opening the market panel. */
-function MarketButton({ onClick, pressed }: { onClick: () => void; pressed?: boolean }) {
+function MarketButton({
+  onClick,
+  pressed,
+  className,
+}: {
+  onClick: () => void
+  pressed?: boolean
+  className?: string
+}) {
   const instrument = useUi((s) => s.instrument)
   const timeframe = useUi((s) => s.timeframe)
   const instruments = useInstruments()
@@ -34,7 +43,7 @@ function MarketButton({ onClick, pressed }: { onClick: () => void; pressed?: boo
     <Button
       variant="ghost"
       size="sm"
-      className="min-w-0 shrink"
+      className={cn('min-w-0 shrink', className)}
       aria-pressed={pressed}
       // In two parts for the eye; read as one line.
       aria-label={`${name} · ${timeframe}`}
@@ -110,7 +119,13 @@ export function ShellHeader({ mode }: { mode: LayoutMode }) {
   )
 
   return (
-    <header className="flex h-[calc(3rem+env(safe-area-inset-top))] shrink-0 items-center gap-3 border-b bg-card px-3 pt-[env(safe-area-inset-top)]">
+    <header
+      className={cn(
+        'flex h-[calc(3rem+env(safe-area-inset-top))] shrink-0 items-center gap-3 border-b bg-card px-3 pt-[env(safe-area-inset-top)]',
+        // On 360 px a market's whole name needs the room between the parts.
+        mode === 'phone' && 'gap-1.5 px-2',
+      )}
+    >
       {mode === 'desktop' && (
         <>
           <Logo withName />
@@ -174,8 +189,8 @@ export function ShellHeader({ mode }: { mode: LayoutMode }) {
       {mode === 'phone' && (
         <>
           <Logo withName={false} />
-          <MarketButton onClick={() => setMarketSheetOpen(true)} />
-          <div className="ml-auto flex items-center gap-1">
+          <MarketButton className="px-1" onClick={() => setMarketSheetOpen(true)} />
+          <div className="ml-auto flex items-center gap-0.5">
             <SearchButton withLabel={false} />
             <NotificationTray />
             <SettingsLink />
