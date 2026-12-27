@@ -70,6 +70,17 @@ export function nextPerEvent(data: Releases, now: number): Release[] {
 export const releaseTime = (release: Release, now: number): string =>
   formatClock(release.ts, new Date(now))
 
+/** The zone a release's local time is written in: "CET", "GMT+1". */
+export function zoneName(iso: string, timeZone?: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    timeZoneName: 'short',
+  }).formatToParts(date)
+  return parts.find((p) => p.type === 'timeZoneName')?.value ?? ''
+}
+
 export function warningText(release: Release, now: number): string {
   const name = RELEASE_NAMES[release.event]
   const when = whenText(release, now).replace('due now', 'is due now')

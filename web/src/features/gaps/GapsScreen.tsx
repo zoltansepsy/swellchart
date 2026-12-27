@@ -20,9 +20,9 @@ export function GapsScreen() {
     <Tabs value={tab} onValueChange={onTab} className="h-full gap-0">
       <div className="px-4 pt-4">
         <h1 className="mb-3 text-xl font-semibold">Gaps</h1>
-        <TabsList>
-          <TabsTrigger value="ledger">Ledger</TabsTrigger>
-          <TabsTrigger value="stats">Statistics</TabsTrigger>
+        <TabsList variant="line">
+          <TabsTrigger value="ledger">Open gaps</TabsTrigger>
+          <TabsTrigger value="stats">How often they fill</TabsTrigger>
         </TabsList>
       </div>
       <TabsContent value="ledger" className="min-h-0 flex-1 overflow-auto">

@@ -564,7 +564,16 @@ export function seedGapQueries(client: QueryClient, opts: SeedOptions = {}): voi
   const shown = filterLedger(all, filters, showMinor)
   client.setQueryData(
     gapKeys.list(ledgerQuery(filters, showMinor)),
-    gapPage(shown, { total: opts.total ?? shown.length }),
+    gapPage(shown, {
+      total: opts.total ?? shown.length,
+      // The price each market's distances are measured from, a minute before the answer.
+      prices: [...new Set(shown.map((g) => g.instrument))].map((instrument) => ({
+        instrument,
+        price: 97_000,
+        price_at: '2026-12-21T14:04:00Z',
+        basis: null,
+      })),
+    }),
   )
   client.setQueryData(
     gapKeys.stats(

@@ -48,6 +48,7 @@ export function HistoryLine({
           vectorEffect="non-scaling-stroke"
         />
       </svg>
+      <span className="text-xs text-muted-foreground">last 30 days, dashed: average</span>
       <span className="sr-only">{historySentence(history, mean, format)}</span>
     </>
   )

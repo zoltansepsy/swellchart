@@ -12,7 +12,7 @@ export function GapLedgerPanel() {
           <Link to="/gaps">Open the Gaps screen</Link>
         </Button>
         <Button asChild variant="ghost" size="sm">
-          <Link to="/gaps?tab=stats">Statistics</Link>
+          <Link to="/gaps?tab=stats">How often they fill</Link>
         </Button>
       </div>
       <GapLedger variant="drawer" />

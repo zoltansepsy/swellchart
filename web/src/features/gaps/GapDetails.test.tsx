@@ -54,16 +54,53 @@ describe('GapDetails', () => {
   it('shows a BTC CME gap with its approximate spot level', async () => {
     renderDetails('1')
     expect(
-      await screen.findByRole('heading', { level: 3, name: /^BTC session gap up of / }),
+      await screen.findByRole('heading', { level: 3, name: /^Bitcoin gap, / }),
     ).toBeInTheDocument()
-    expect(screen.getByText('Fill target (CME level)')).toBeInTheDocument()
+    expect(screen.getByText('Fills at, CME')).toBeInTheDocument()
+    expect(screen.getByText('Fills at, spot')).toBeInTheDocument()
     expect(screen.getByText(/≈ 95,980 \(approximate\)/)).toBeInTheDocument()
-    expect(screen.getByText(/basis \+170 at/)).toBeInTheDocument()
-    expect(screen.getByRole('meter', { name: 'Filled' })).toHaveAttribute('aria-valuenow', '0')
-    expect(screen.getByRole('link', { name: 'Fill statistics' })).toHaveAttribute(
+    expect(screen.getByText(/CME price minus spot price \(BTCUSDT\): \+170 at/)).toBeInTheDocument()
+    expect(screen.getByRole('meter', { name: 'Filled so far' })).toHaveAttribute(
+      'aria-valuenow',
+      '0',
+    )
+    expect(screen.getByRole('link', { name: 'How often they fill' })).toHaveAttribute(
       'href',
       '/gaps?tab=stats&market=BTC%40cme-continuous&type=session',
     )
+  })
+
+  it('gives "Furthest away" as a distance with its unit, not as a price', async () => {
+    renderDetails('1', [fixtureGap({ id: 1, max_excursion: 2_400 })])
+    expect(await screen.findByText(/2,400 USD/)).toHaveTextContent(
+      'how far price moved away from the gap so far',
+    )
+    expect(screen.queryByText(/price furthest from the gap/)).toBeNull()
+  })
+
+  it('counts the distance of an index in points, and until the fill', async () => {
+    renderDetails('1', [
+      fixtureGap({
+        id: 1,
+        instrument: 'ES@cme-continuous',
+        spot_equivalent: null,
+        status: 'filled',
+        max_excursion: 40,
+      }),
+    ])
+    expect(await screen.findByText(/40(\.00)? points/)).toHaveTextContent('before it filled')
+  })
+
+  it('says "at the price" at the level, not "below"', async () => {
+    renderDetails('1', [fixtureGap({ id: 1, distance_pct: 0 })])
+    expect(await screen.findByText('at the CME price')).toBeInTheDocument()
+    expect(screen.queryByText(/0\.00% (above|below)/)).toBeNull()
+  })
+
+  it('calls no fair value gap a minor gap', async () => {
+    renderDetails('1', [fixtureGap({ id: 1, kind: 'fvg', tier: 'minor', tf: '1h' })])
+    await screen.findByRole('heading', { level: 3 })
+    expect(screen.queryByText(/Minor gap/)).toBeNull()
   })
 
   it('says how late a delayed market is', async () => {
@@ -71,7 +108,9 @@ describe('GapDetails', () => {
       c.setQueryData(queryKeys.instruments, withDelay(['BTC@cme-continuous'])),
     )
     expect(
-      await screen.findByText(/CME data arrives about 8 h late: fill and distance are as of /),
+      await screen.findByText(
+        /CME data arrives about 8 h late: “Filled so far” and “Away from price” are as of /,
+      ),
     ).toBeInTheDocument()
   })
 
@@ -95,11 +134,11 @@ describe('GapDetails', () => {
 
   it('shows a partial fill', async () => {
     renderDetails('1', [fixtureGap({ id: 1, status: 'partial', fill_pct: 0.62 })])
-    expect(await screen.findByRole('meter', { name: 'Filled' })).toHaveAttribute(
+    expect(await screen.findByRole('meter', { name: 'Filled so far' })).toHaveAttribute(
       'aria-valuenow',
       '62',
     )
-    expect(screen.getByText('Partial')).toBeInTheDocument()
+    expect(screen.getByText('Partly filled')).toBeInTheDocument()
   })
 
   it('shows when a gap filled and how long it took', async () => {
@@ -112,7 +151,7 @@ describe('GapDetails', () => {
         time_to_fill_seconds: 3 * 86_400,
       }),
     ])
-    expect(await screen.findByText('Filled at')).toBeInTheDocument()
+    expect(await screen.findByText('Filled on')).toBeInTheDocument()
     expect(screen.getByText('3 d')).toBeInTheDocument()
   })
 
@@ -127,9 +166,9 @@ describe('GapDetails', () => {
         instrument: 'BTCUSDT@binance-spot',
       }),
     ])
-    expect(await screen.findByText('Fill target')).toBeInTheDocument()
-    expect(screen.queryByText('Spot equivalent')).toBeNull()
-    expect(screen.getByText(/1h fair value gap/)).toBeInTheDocument()
+    expect(await screen.findByText('Fills at')).toBeInTheDocument()
+    expect(screen.queryByText('Fills at, spot')).toBeNull()
+    expect(screen.getByRole('heading', { name: /^Bitcoin fair value gap, / })).toBeInTheDocument()
   })
 
   it('says untracked gaps are not tracked yet', async () => {
