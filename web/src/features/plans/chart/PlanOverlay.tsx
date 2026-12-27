@@ -9,6 +9,7 @@ import {
   useSeriesPrimitive,
   useSummaryLine,
 } from '@/features/chart/overlays/hooks'
+import { onUserMove } from '@/features/chart/overlays/userMove'
 import { revealBand } from '@/features/gaps/chart/reveal'
 import {
   parsePlanHit,
@@ -20,9 +21,6 @@ import { PlanHoverCard } from '@/features/plans/chart/PlanHoverCard'
 import { PlanPrimitive } from '@/features/plans/chart/PlanPrimitive'
 import type { Plan } from '@/lib/plans'
 import { useUi } from '@/stores/ui'
-
-/** The chart's keys that move or zoom the view. */
-const MOVE_KEYS = /^(ArrowLeft|ArrowRight|Home|End|\+|=|-)$/
 
 /**
  * Draws one plan and wires its tags, click, hover and reveal. A new `revealKey` scrolls the chart
@@ -77,14 +75,9 @@ export function PlanOverlay({
       if (!waiting) revealed.current = revealKey
     }
     // Moving the chart meanwhile drops the pending scroll: it must not pull the view back.
-    const element = chart.chartElement()
-    const host = element.closest('[data-chart-ready]') ?? element.parentElement
-    const moved = (event: Event) => {
-      if (event instanceof KeyboardEvent && !MOVE_KEYS.test(event.key)) return
+    const stopWatching = onUserMove(chart, () => {
       if (waiting) revealed.current = revealKey
-    }
-    const moves = ['pointerdown', 'wheel', 'keydown']
-    for (const type of moves) host?.addEventListener(type, moved, { capture: true, passive: true })
+    })
     // A frame later: the chart applies its reset for new data in its own frame, which would undo
     // an earlier scroll.
     let frame = 0
@@ -104,7 +97,7 @@ export function PlanOverlay({
     return () => {
       cancelAnimationFrame(frame)
       unsubscribe()
-      for (const type of moves) host?.removeEventListener(type, moved, { capture: true })
+      stopWatching()
     }
   }, [chart, candles, store, controller, timeframe, revealKey, from, dataKey])
 

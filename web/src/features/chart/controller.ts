@@ -63,6 +63,11 @@ const MAX_HISTORICAL_UPDATES = 64
 
 const PANE = { price: 0, volume: 1, rsi: 2, macd: 3 } as const
 const MAX_BAR_SPACING = 50
+/** The library's own floor for a bar's width, and the lower one while a long span is shown. */
+const MIN_BAR_SPACING = 0.5
+export const SPAN_MIN_BAR_SPACING = 0.03
+/** The empty room right of the newest bar, in bars, as at the start. */
+const RIGHT_OFFSET = 4
 const SUMMARY_BARS = 50
 
 function candleItem(bar: Bar, colors: ChartColors) {
@@ -154,7 +159,7 @@ export class ChartController {
       rightPriceScale: { borderColor: c.border },
       timeScale: {
         borderColor: c.border,
-        rightOffset: 4,
+        rightOffset: RIGHT_OFFSET,
         barSpacing: 7,
         enableConflation: true,
         timeVisible: !usesUtcDates(opts.config.timeframe),
@@ -399,6 +404,46 @@ export class ChartController {
       .applyOptions({ mode: on ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal })
   }
 
+  // ---- a long span ---------------------------------------------------------------------------
+
+  /** The loaded bars, oldest first. */
+  get loadedBars(): readonly Bar[] {
+    return this.feed.data()
+  }
+
+  /** The width bars are drawn in, without the price axis. */
+  get plotWidth(): number {
+    return this.chart.timeScale().width()
+  }
+
+  get barSpacing(): number {
+    return currentBarSpacing(this.chart)
+  }
+
+  /** One older page, as scrolling to the start of the loaded bars asks for it. */
+  loadOlderBars() {
+    if (this.hasOlder) this.onNearStart()
+  }
+
+  /** Shows the bars from one logical index to another, zoomed out as far as that takes. */
+  showSpan(from: number, to: number) {
+    const time = this.chart.timeScale()
+    time.applyOptions({ minBarSpacing: SPAN_MIN_BAR_SPACING })
+    this.candles.priceScale().setAutoScale(true)
+    time.setVisibleLogicalRange({ from, to })
+  }
+
+  /** Back from a long span: the zoom it had, at the newest bar. */
+  showLatest(barSpacing: number) {
+    const time = this.chart.timeScale()
+    time.applyOptions({
+      minBarSpacing: MIN_BAR_SPACING,
+      barSpacing: Math.min(MAX_BAR_SPACING, Math.max(MIN_BAR_SPACING, barSpacing)),
+    })
+    this.candles.priceScale().setAutoScale(true)
+    time.scrollToPosition(RIGHT_OFFSET, false)
+  }
+
   // ---- panes ---------------------------------------------------------------------------------
 
   setPanes(panes: Record<ChartPane, boolean>) {
@@ -486,6 +531,7 @@ export class ChartController {
       this.setMacdData()
     }
     if (change.keyChanged) {
+      this.chart.timeScale().applyOptions({ minBarSpacing: MIN_BAR_SPACING })
       this.chart.timeScale().resetTimeScale()
       this.candles.priceScale().setAutoScale(true)
     }
