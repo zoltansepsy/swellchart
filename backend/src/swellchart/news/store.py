@@ -89,12 +89,17 @@ class NewsStore(Protocol):
         self,
         unmatched_from: Sequence[str],
         *,
-        between: tuple[datetime, datetime] | None = None,
-        ids: Sequence[int] | None = None,
+        between: tuple[datetime, datetime],
+        read_until: datetime,
     ) -> list[Headline]:
         """What may stand beside a price move (#140): the items of any source that are shown, and
         posts of `unmatched_from` (handles in lower case) held back only because no word matched.
-        `between` is by their place in lists, both ends included; `ids` are first versions'."""
+        Of those, the ones listed in `between` (both ends included), or published in it and listed
+        no later than `read_until`."""
+        ...
+
+    def items(self, ids: Sequence[int]) -> list[Headline]:
+        """The items whose first versions have these ids."""
         ...
 
     def authors(self, since: datetime) -> set[str]:
@@ -228,18 +233,20 @@ _ITEMS = (
 _NEWEST_FIRST = "order by f.listed_at desc, f.id desc limit %(limit)s"
 
 
-# The items that may stand beside a price move.
+# The items that may stand beside a price move. `listed_at` is bounded on both sides, so that the
+# index on it serves.
 _BESIDE = (
     "select f.source, f.item_key from news_headline f "
     "cross join lateral (select about, held_back, kind, author from news_headline l "
     "where l.source = f.source and l.item_key = f.item_key "
     "order by l.version desc limit 1) latest "
     "where f.version = 1 and f.source = any(%(sources)s) "
-    "and (%(since)s::timestamptz is null or f.listed_at between %(since)s and %(until)s) "
-    "and (%(ids)s::bigint[] is null or f.id = any(%(ids)s)) "
+    "and f.listed_at between %(since)s and %(read_until)s "
+    "and (f.listed_at <= %(until)s or f.published_at between %(since)s and %(until)s) "
     "and (cardinality(latest.about) > 0 or (f.source = 'tree' and latest.held_back = 'words' "
     "and latest.kind = 'post' and lower(latest.author) = any(%(authors)s)))"
 )
+_BY_ID = "select source, item_key from news_headline where version = 1 and id = any(%(ids)s)"
 
 
 # The marking version of each item: relevant and important, with no such version before it.
@@ -500,19 +507,23 @@ class PostgresNewsStore:
         self,
         unmatched_from: Sequence[str],
         *,
-        between: tuple[datetime, datetime] | None = None,
-        ids: Sequence[int] | None = None,
+        between: tuple[datetime, datetime],
+        read_until: datetime,
     ) -> list[Headline]:
-        since, until = between or (None, None)
+        since, until = between
         params = {
             "sources": _KNOWN,
             "since": since,
             "until": until,
-            "ids": None if ids is None else list(ids),
+            "read_until": read_until,
             "authors": list(unmatched_from),
         }
         with exact_connection(self._pool()) as conn:
             return _entries(conn, _BESIDE, params)
+
+    def items(self, ids: Sequence[int]) -> list[Headline]:
+        with exact_connection(self._pool()) as conn:
+            return _entries(conn, _BY_ID, {"ids": list(ids)})
 
     def authors(self, since: datetime) -> set[str]:
         with exact_connection(self._pool()) as conn:
@@ -882,9 +893,11 @@ class MemoryNewsStore:
         self,
         unmatched_from: Sequence[str],
         *,
-        between: tuple[datetime, datetime] | None = None,
-        ids: Sequence[int] | None = None,
+        between: tuple[datetime, datetime],
+        read_until: datetime,
     ) -> list[Headline]:
+        since, until = between
+
         def unmatched(row: Row) -> bool:
             if row.id not in self.pushed:
                 return False
@@ -898,10 +911,16 @@ class MemoryNewsStore:
         return [
             h
             for h in build_headlines(self.stored)
-            if (between is None or between[0] <= h.first.listed_at <= between[1])
-            and (ids is None or h.first.id in ids)
+            if since <= h.first.listed_at <= read_until
+            and (
+                h.first.listed_at <= until
+                or (h.first.published_at is not None and since <= h.first.published_at <= until)
+            )
             and (h.latest.about or unmatched(h.latest))
         ]
+
+    def items(self, ids: Sequence[int]) -> list[Headline]:
+        return [h for h in build_headlines(self.stored) if h.first.id in ids]
 
     def article_links(self, since: datetime) -> list[str]:
         with self._lock:

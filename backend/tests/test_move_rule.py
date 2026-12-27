@@ -114,8 +114,11 @@ def test_inside_the_pause_only_a_move_that_goes_further() -> None:
     assert not may_follow(again, last, series, NOW, QUIET)  # not twice the threshold further
     further, series = move_at(path((60, low), (3, low * 0.975), start=low), NOW)
     assert may_follow(further, last, series, NOW, QUIET)
-    back, series = move_at(path((60, low), (3, low * 1.03), start=low), NOW)
-    assert not may_follow(back, last, series, NOW, QUIET)
+    # A turn counts once it is twice the size a move has to be.
+    bounce, series = move_at(path((60, low), (3, low * 1.015), start=low), NOW)
+    assert not may_follow(bounce, last, series, NOW, QUIET)
+    turn, series = move_at(path((60, low), (3, low * 1.03), start=low), NOW)
+    assert may_follow(turn, last, series, NOW, QUIET)
     assert may_follow(again, None, series, NOW, QUIET)
 
 

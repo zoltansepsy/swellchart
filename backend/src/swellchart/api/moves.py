@@ -32,12 +32,15 @@ class MoveHeadlineOut(BaseModel):
     source: NewsSource
     name: str
     author: str | None  # of a post: the handle
-    title: str
+    title: str  # this, link and topic: as when the move was found, or first, if it came later
     link: str | None
-    listed_at: datetime
+    published_at: datetime | None  # as the source says; after the move: published after it
+    listed_at: datetime  # its place in the news list
+    live: bool  # whether it arrived as it came out
+    edited_at: datetime | None  # when a newer version than the one shown arrived
     topic: NewsTopic
-    at_detection: bool  # it was there when the move was found
-    similar: int  # further headlines that tell the same, left out
+    at_detection: bool  # it, or one with the same title, was there when the move was found
+    similar: int  # further headlines with the same title, left out
 
 
 class PriceMoveOut(BaseModel):
@@ -46,6 +49,8 @@ class PriceMoveOut(BaseModel):
     direction: Direction
     window_minutes: int
     started_at: datetime
+    # `ended_at`, `to_price` and `size` are the state when the move was found: the price may have
+    # gone on.
     ended_at: datetime
     detected_at: datetime
     from_price: float
@@ -53,8 +58,11 @@ class PriceMoveOut(BaseModel):
     size: float  # a fraction: 0.015 is 1.5%
     usual_size: float
     threshold: float
-    tree_connected: bool | None  # False: a headline may be missing; None: never connected
+    # False: not connected all the time, so a headline may be missing; None: never connected. True
+    # does not mean that nothing is missing.
+    tree_connected: bool | None
     headlines: list[MoveHeadlineOut]  # published around that time, the newest first
+    headlines_left_out: int  # beyond the limit; those nearest the start of the move are given
 
 
 class PriceMovesOut(BaseModel):
@@ -62,25 +70,29 @@ class PriceMovesOut(BaseModel):
     moves: list[PriceMoveOut]  # the newest first
 
 
-def _headline(told: Told, at_detection: bool) -> MoveHeadlineOut:
-    first, latest = told.headline.first, told.headline.latest
-    post = latest.source is NewsSource.TREE and link_host(latest.link) in POST_HOSTS
+def _headline(told: Told, links: dict[int, bool]) -> MoveHeadlineOut:
+    first, shown, latest = told.headline.first, told.shown, told.headline.latest
+    post = shown.source is NewsSource.TREE and link_host(shown.link) in POST_HOSTS
     return MoveHeadlineOut(
         id=first.id,
         source=first.source,
-        name=name_of(latest.source, latest.link, latest.author),
-        author=latest.author if post else None,
-        title=latest.title,
-        link=latest.link,
+        name=name_of(shown.source, shown.link, shown.author),
+        author=shown.author if post else None,
+        title=shown.title,
+        link=shown.link,
+        published_at=first.published_at,
         listed_at=first.listed_at,
-        topic=latest.topic,
-        at_detection=at_detection,
-        similar=told.similar,
+        live=first.live,
+        edited_at=latest.received_at if latest.version > shown.version else None,
+        topic=shown.topic,
+        at_detection=any(links[i] for i in told.ids),
+        similar=len(told.others),
     )
 
 
 def _move(stored: StoredMove, key: str, told: list[Told], links: dict[int, bool]) -> PriceMoveOut:
     move = stored.move
+    given = headlines.nearest(told, move.started_at)
     return PriceMoveOut(
         id=stored.id,
         instrument=key,
@@ -95,7 +107,8 @@ def _move(stored: StoredMove, key: str, told: list[Told], links: dict[int, bool]
         usual_size=move.usual,
         threshold=move.threshold,
         tree_connected=stored.tree_connected,
-        headlines=[_headline(t, links[t.headline.first.id]) for t in told],
+        headlines=[_headline(t, links) for t in given],
+        headlines_left_out=len(told) - len(given),
     )
 
 
@@ -112,7 +125,7 @@ def list_price_moves(
     found = store.moves(limit=limit, before=before)
     links = store.links([m.id for m in found])
     wanted = sorted({i for of in links.values() for i in of})
-    shown = {h.first.id: h for h in news.beside(headlines.UNMATCHED_FROM, ids=wanted)}
+    shown = {h.first.id: h for h in news.items(wanted)}
     keys = {i.id: i.key for i in market.instruments()} if found else {}
     return PriceMovesOut(
         as_of=now,
@@ -120,7 +133,7 @@ def list_price_moves(
             _move(
                 m,
                 keys[m.instrument_id],
-                headlines.distinct(shown[i] for i in links[m.id] if i in shown),
+                headlines.distinct((shown[i] for i in links[m.id] if i in shown), m.detected_at),
                 links[m.id],
             )
             for m in found

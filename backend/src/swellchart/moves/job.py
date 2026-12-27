@@ -14,7 +14,7 @@ from swellchart.moves import headlines, rule
 from swellchart.moves.store import MoveStore
 from swellchart.moves.usual import DAYS, READ_LIMIT, usual_sizes
 from swellchart.news.store import NewsStore
-from swellchart.news.tree.state import TreeState, tree_state
+from swellchart.news.tree.state import TreeState, connected_since, tree_state
 
 log = logging.getLogger("swellchart.worker")
 
@@ -111,7 +111,7 @@ class MoveJob:
             instrument.id,
             move,
             detected_at=now,
-            tree_connected=self._tree_connected(now),
+            tree_connected=self._tree_connected(now, headlines.window(move.started_at, now)[0]),
             headline_ids=self._beside(move.started_at, now),
         )
         if number is not None:
@@ -123,16 +123,22 @@ class MoveJob:
                 move.window_minutes,
             )
 
-    def _tree_connected(self, now: datetime) -> bool | None:
+    def _tree_connected(self, now: datetime, needed_since: datetime) -> bool | None:
+        """Connected now, without a break since `needed_since`. None: never connected."""
         state = self._news.states().get(NewsSource.TREE)
         if state is None:
             return None
         newest = self._news.newest([NewsSource.TREE]).get(NewsSource.TREE)
-        return tree_state(state, newest, now)[0] in (TreeState.CONNECTED, TreeState.SILENT)
+        if tree_state(state, newest, now)[0] not in (TreeState.CONNECTED, TreeState.SILENT):
+            return False
+        since = connected_since(state)
+        return since is not None and since <= needed_since
 
     def _beside(self, started_at: datetime, detected_at: datetime) -> list[int]:
         found = self._news.beside(
-            headlines.UNMATCHED_FROM, between=headlines.window(started_at, detected_at)
+            headlines.UNMATCHED_FROM,
+            between=headlines.window(started_at, detected_at),
+            read_until=headlines.read_until(detected_at),
         )
         return headlines.ids(found)
 

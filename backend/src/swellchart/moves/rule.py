@@ -23,7 +23,9 @@ LONGEST = timedelta(minutes=max(minutes for minutes, _ in WINDOWS))
 TIMES_USUAL = 6  # a wild hour asks for more than a quiet one
 CONFIRMS = 0.5  # the second market has moved at least this share as far, the same way
 PAUSE = timedelta(minutes=60)  # one swing is one move, not one for every minute of it
-FURTHER = 2  # inside the pause: the price goes on by this many times the threshold
+# Inside the pause: the price goes on by this many times the threshold, or turns and makes a move of
+# this many times its own.
+FURTHER = 2
 
 
 class Direction(StrEnum):
@@ -123,25 +125,26 @@ def may_follow(
     usual: Mapping[int, float],
 ) -> bool:
     """Whether `move` is a new one after `earlier`. Inside the pause the price must have gone
-    clearly further the same way; after it, the price must first have calmed down."""
+    clearly further the same way, or turned in a move of its own size; after it, the price must have
+    been calm at some time since `earlier`."""
     if earlier is None:
         return True
     over = earlier.detected_at + PAUSE
     if now < over:
         if move.direction is not earlier.direction:
-            return False
+            return move.size >= FURTHER * move.threshold
         step = FURTHER * earlier.threshold
         if move.direction is Direction.UP:
             return move.to_price >= earlier.to_price * (1 + step)
         return move.to_price <= earlier.to_price * (1 - step)
-    return _calmed(main, over, move.ended_at, usual)
+    return _calmed(main, earlier.detected_at, move.ended_at, usual)
 
 
 def _calmed(
     main: Sequence[Bar], since: datetime, end: datetime, usual: Mapping[int, float]
 ) -> bool:
     """Whether some minute from `since` up to before `end` ended with no window at its
-    threshold. A pause that ended before the candles given begin says nothing against a move."""
+    threshold. An earlier move from before the candles given says nothing against this one."""
     if not main or since < main[0].ts + LONGEST:
         return True
     at = since.replace(second=0, microsecond=0)

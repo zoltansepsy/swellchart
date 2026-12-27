@@ -404,7 +404,8 @@ list offers it.
   refused twice in a row (it tries again after 1 min, then waits 1 h, doubling to 24 h). A deployment can show one
   refusal while the old worker is still connected. Worker log lines start with `tree:`; an hour's counts name hosts of links of unknown kind and field names of
   messages that were not understood, never a text.
-- **Kept:** what is shown stays. Held back items are deleted by the `tree_prune` job after 30 days.
+- **Kept:** what is shown stays. Held back items are deleted by the `tree_prune` job after 30 days, except those
+  beside a price move (`price_move_headline`), which stay.
 - **Delete everything of Tree:** switch off first, then `swellchart-data news tree-forget --yes`. It deletes every `tree`
   headline and the connection's state, for good. Do this before going back to a release older than the one that added
   the source.

@@ -63,11 +63,19 @@ def test_a_move_and_its_headlines(pool: ConnectionPool, instrument: int) -> None
             replace(pushed("late", "Five", after=timedelta(hours=1)), author="example"),
         ]
     )
-    beside = news.beside(["deitaone"], between=(NOW, NOW + 10 * MINUTE))
+    until = NOW + 10 * MINUTE
+    beside = news.beside(["deitaone"], between=(NOW, until), read_until=until)
     assert sorted(h.first.key for h in beside) == ["desk", "shown"]
     numbers = {h.first.key: h.first.id for h in beside}
-    late = news.beside([], between=(NOW + 30 * MINUTE, NOW + 2 * timedelta(hours=1)))
+    later = (NOW + 30 * MINUTE, NOW + 2 * timedelta(hours=1))
+    late = news.beside([], between=later, read_until=later[1])
     assert [h.first.key for h in late] == ["late"]
+    # "late" was published a minute before it was listed: an end between the two takes it only
+    # while it may still be read.
+    listed = NOW + timedelta(hours=1)
+    cut = (NOW + 30 * MINUTE, listed - timedelta(seconds=30))
+    assert [h.first.key for h in news.beside([], between=cut, read_until=listed)] == ["late"]
+    assert news.beside([], between=cut, read_until=cut[1]) == []
 
     def add() -> int | None:
         return moves.add(
@@ -90,10 +98,7 @@ def test_a_move_and_its_headlines(pool: ConnectionPool, instrument: int) -> None
     assert moves.detected_since(NOW + MINUTE) == []
     assert moves.moves(limit=5) == [last]
     assert moves.moves(limit=5, before=number) == []
-    assert sorted(h.first.key for h in news.beside(["deitaone"], ids=list(numbers.values()))) == [
-        "desk",
-        "shown",
-    ]
+    assert sorted(h.first.key for h in news.items(list(numbers.values()))) == ["desk", "shown"]
 
     # "person" and "reply" go; what stands beside the move stays.
     assert news.prune_held_back(NOW + timedelta(days=40), limit=10) == 2
