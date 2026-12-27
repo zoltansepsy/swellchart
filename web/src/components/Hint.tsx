@@ -29,6 +29,11 @@ interface HintProps {
   name?: string
   /** Only the ?, for a label that stands elsewhere (a fold's title, a column head with a button). */
   bare?: boolean
+  /**
+   * For a label that may wrap: the ? stands behind its last word, not beside the block of text.
+   * Whatever holds the hint must be `relative`, so that the ? scrolls with it.
+   */
+  flow?: boolean
   className?: string
 }
 
@@ -38,7 +43,7 @@ interface HintProps {
  * reaches 15 px past the icon: a pane that holds hints needs a padding of 16 px or more, or the
  * area is cut off at its edge.
  */
-export function Hint({ term, live, children, name, bare, className }: HintProps) {
+export function Hint({ term, live, children, name, bare, flow, className }: HintProps) {
   const title = name ?? (typeof children === 'string' ? children : label(term))
   const phone = useIsPhone()
   const [mode, setMode] = useState<Mode>('closed')
@@ -104,7 +109,8 @@ export function Hint({ term, live, children, name, bare, className }: HintProps)
   return (
     <span
       ref={wrap}
-      className={cn('inline-flex items-center gap-1', className)}
+      // In running text the room for the ? is padding, which wraps together with the last word.
+      className={cn(flow ? 'pr-[18px]' : 'inline-flex items-center gap-1', className)}
       onPointerEnter={enter}
       onPointerLeave={leave}
       onPointerDown={stop}
@@ -127,7 +133,11 @@ export function Hint({ term, live, children, name, bare, className }: HintProps)
         onKeyDown={(event) => {
           if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
         }}
-        className="relative inline-flex size-3.5 shrink-0 cursor-help items-center justify-center rounded-full text-muted-foreground outline-none before:absolute before:-inset-1.5 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-expanded:text-foreground pointer-coarse:before:-inset-[15px]"
+        className={cn(
+          // Without a place of its own it stands where the text ends.
+          flow ? 'absolute mt-px ml-1' : 'relative',
+          'inline-flex size-3.5 shrink-0 cursor-help items-center justify-center rounded-full text-muted-foreground outline-none before:absolute before:-inset-1.5 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-expanded:text-foreground pointer-coarse:before:-inset-[15px]',
+        )}
       >
         <CircleHelp aria-hidden className="size-3.5" />
       </button>
