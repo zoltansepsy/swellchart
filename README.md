@@ -1089,6 +1089,7 @@ Always name the key, never use `--restart`, and run no other backfill or deploym
 To stop paying for ether, take `ETH` out of Active products and restart the worker. The bars stay.
 
 **Another product later** (NQ, GC, CL): the same steps with its key, after the owner approved its cost.
+
 **Switching to a plan with recent data:** nothing to change; set "Longest normal delay" to 1.
 
 ## 1m archive
