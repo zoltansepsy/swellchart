@@ -69,6 +69,8 @@ const MAX_HISTORICAL_UPDATES = 64
 const PANE = { price: 0, volume: 1, rsi: 2, macd: 3 } as const
 const MAX_BAR_SPACING = 50
 const SUMMARY_BARS = 50
+/** How many times' logical indexes are remembered. */
+const LOGICALS_KEPT = 20_000
 
 function candleItem(bar: Bar, colors: ChartColors) {
   if (!bar.spike) return bar
@@ -1021,6 +1023,37 @@ export class ChartController {
     const data = this.feed.data()
     if (data.length === 0) return null
     const step = TF_SECONDS[this.config.timeframe]
+    // The marks ask for the same few hundred times in every frame of a pan, and the answer only
+    // changes with the bars' times: it is kept until a bar comes or goes.
+    const known = this.logicals
+    const first = data[0]!.time
+    const last = data[data.length - 1]!.time
+    if (
+      known.data !== data ||
+      known.length !== data.length ||
+      known.first !== first ||
+      known.last !== last ||
+      known.step !== step ||
+      known.of.size >= LOGICALS_KEPT
+    ) {
+      Object.assign(known, { data, length: data.length, first, last, step })
+      known.of.clear()
+    }
+    let logical = known.of.get(time)
+    if (logical === undefined) known.of.set(time, (logical = this.logicalOf(data, step, time)))
+    return logical
+  }
+
+  private readonly logicals = {
+    data: null as unknown,
+    length: 0,
+    first: 0,
+    last: 0,
+    step: 0,
+    of: new Map<number, Logical>(),
+  }
+
+  private logicalOf(data: readonly Bar[], step: number, time: number): Logical {
     const i = this.indexAtOrBefore(time)
     if (i === -1) return ((time - data[0]!.time) / step) as Logical
     const here = data[i]!.time
