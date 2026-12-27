@@ -13,10 +13,14 @@ Newest first. Each entry says what was decided, why, and what would change it.
   count does not carry it. It mirrors `hard_level` in the engine: change both together. Sending the side in the API
   would replace the copy.
 - **Distances say “the last close”, not “the price”:** they are measured from the last candle the app has loaded.
+  The app claims a level or a target is passed only from a close that is not older than the count and not a spike,
+  and says it will check the count again, since only the engine ends a count.
 - **The list opens all counts, as the Pro view does;** “Hide the other counts” leaves the five on the chart.
 - **Old names are left where other changes are under way** (the chart's canvas and old legend, plans, road maps; the
   colour tokens keep their code names). The text check now
-  fails on “Scenario”, “Inv” and “T1” in every story but those listed in `web/visual/text/old-words.ts`.
+  fails on “Scenario”, “Inv” and “T1” to “T3” in every story but those listed in `web/visual/text/old-words.ts`.
+- **Stories that force the desktop layout are tagged `desktop-only`** and the text check leaves them out at 390 px:
+  the app never shows that layout there.
 
 ## 2026-12-26 · A check for texts that touch and numbers without a name (#132)
 

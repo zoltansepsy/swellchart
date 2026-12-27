@@ -527,9 +527,12 @@ One word per thing, in every view and on every screen (#132). `features/help/ter
 | Combination | “Sideways correction, second part” |
 | Finished | “Move up finished” (with “its correction still running” while the app follows it) or “Correction finished” |
 
-- **The sentence** is “The app reads this as going up, wave 3 of 5; it is wrong if price trades below …” (or “if a candle closes below …”, as the count's trigger says). A level that price has passed is said to be passed, a level at or below zero to be missing, and an invalidated or superseded count is one the app no longer reads so.
+- **The sentence** is “The app reads this as going up, wave 3 of 5; it is wrong if price trades below …” (or “if a candle closes below …”, as the count's trigger says; “at or below” where touching is enough, as in the engine). A level at or below zero is said to be missing, and an invalidated or superseded count is one the app no longer reads so.
+- **The last close** is the newest candle that is not flagged as a spike. It is polled every minute and refreshed by a wave count event. Only a close at or after the count's `as_of` can pass a level (“The app checks the count again at its next analysis”) or a target (“Already passed”).
+- **An ended count** says at the top when, why and at which level it ended, is “Not ranked any more”, and shows what proved it wrong only when it was invalidated.
+- **The rule** is written as people speak (“Wave (5) may not go below the end of wave (4)”), a target of another candle length as “On 1 day candles: …”.
 - **The side** of the invalid level follows the engine: against the count's direction, except for a finished pattern and for waves C and E of a triangle.
-- **The share** of a count is a ranking, not a probability; that is written once per list and in every count's details, and never folded away. The score is written “0.66 of 1”, a measured figure with its cases (“214 cases”).
+- **The share** of a count is a ranking, not a probability; that is written once per list and in every count's details, and never folded away. The score is written “0.66 of 1”, a measured figure with what it counted and its cases (“43% reached target 1 (214 cases)”).
 
 ### Frontend stack
 
