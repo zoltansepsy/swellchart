@@ -694,3 +694,40 @@ def test_the_ten_minutes_of_a_news_alert(world: World, age: int, expired: bool) 
     )
     claimed = world.store.claim_due(NOW + timedelta(minutes=age), 10)
     assert (claimed == []) is expired
+
+
+def move_draft(user: UUID, key: str, ended: datetime) -> AlertDraft:
+    return AlertDraft(
+        user_id=user,
+        type=AlertType.PRICE_MOVE,
+        dedupe_key=key,
+        dedupe_window=timedelta(0),
+        summary="s",
+        message="m",
+        link=None,
+        ref_id=None,
+        event_id=None,
+        feeds=(),
+        deliver_after=NOW,
+        held=False,
+        payload={"size": 0.016, "ended_at": ended.isoformat()},
+    )
+
+
+def test_messages_about_moves(world: World) -> None:
+    store, who = world.store, world.trader
+    fresh = move_draft(who, "price_move:1", NOW - timedelta(minutes=9))
+    old = move_draft(who, "price_move:2", NOW - timedelta(minutes=10))
+    assert store.commit_move_alerts([fresh, old], NOW) == 2
+    assert store.commit_move_alerts([fresh], NOW) == 0  # once per member and move
+    found = sorted(store.move_alerts(who, NOW), key=lambda m: m.dedupe_key)
+    assert [(m.dedupe_key, m.size, m.status) for m in found] == [
+        ("price_move:1", 0.016, AlertStatus.PENDING),
+        ("price_move:2", 0.016, AlertStatus.PENDING),
+    ]
+    assert store.move_alerts(who, NOW + timedelta(seconds=1)) == []
+    store.claim_due(NOW, 10)
+    after = {m.dedupe_key: m.status for m in store.move_alerts(who, NOW)}
+    # By the age of the move, not of the message.
+    assert after["price_move:2"] is AlertStatus.EXPIRED
+    assert after["price_move:1"] is not AlertStatus.EXPIRED

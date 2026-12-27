@@ -25,6 +25,7 @@ from swellchart.alerts.model import (
     HELD_GRACE,
     MAX_ALERT_AGE,
     MAX_ATTEMPTS,
+    MOVE_MAX_AGE,
     NEWS_MAX_AGE,
     PAUSE_MAX_AGE,
     RETRY_DELAYS,
@@ -41,6 +42,7 @@ from swellchart.alerts.model import (
     NotLinked,
     Rearm,
     Recipient,
+    SentMove,
     StoredAlert,
     TelegramLink,
     TelegramStatus,
@@ -508,6 +510,9 @@ class MemoryAlertStore:
             if r.held_until:
                 keep = max(keep, r.held_until + HELD_GRACE)
             stale = r.draft.type is AlertType.NEWS and r.created_at < now - NEWS_MAX_AGE
+            if r.draft.type is AlertType.PRICE_MOVE:
+                ended = datetime.fromisoformat(r.draft.payload["ended_at"])
+                stale = ended <= now - MOVE_MAX_AGE
             if keep < now or stale:
                 r.status, r.reason = AlertStatus.EXPIRED, AlertReason.TOO_OLD
                 continue
@@ -656,6 +661,26 @@ class MemoryAlertStore:
             return None
         self.rows.append(Row(len(self.rows) + 1, draft, now, AlertStatus.PENDING, None, now))
         return len(self.rows)
+
+    def move_alerts(self, user_id: UUID, since: datetime) -> list[SentMove]:
+        self._boom("move_alerts")
+        return [
+            SentMove(r.draft.dedupe_key, r.created_at, r.draft.payload["size"], r.status)
+            for r in self.rows
+            if r.draft.user_id == user_id
+            and r.draft.type is AlertType.PRICE_MOVE
+            and r.created_at >= since
+        ]
+
+    def commit_move_alerts(self, drafts: Sequence[AlertDraft], now: datetime) -> int:
+        self._boom("commit_move_alerts")
+        stored = {
+            (r.draft.user_id, r.draft.dedupe_key)
+            for r in self.rows
+            if r.draft.type is AlertType.PRICE_MOVE
+        }
+        new = [d for d in drafts if (d.user_id, d.dedupe_key) not in stored]
+        return self._insert(new, now).alerts
 
     def brief_members(self) -> list[BriefMember]:
         self._boom("brief_members")

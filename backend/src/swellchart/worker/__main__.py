@@ -225,7 +225,7 @@ def main() -> None:
     add_release_jobs(scheduler, get_env(), clock=market.clock)
     add_context_job(scheduler, clock=market.clock)
     add_market_cap_jobs(scheduler, clock=market.clock)
-    add_move_job(scheduler, clock=market.clock)
+    add_move_job(scheduler, clock=market.clock, env=get_env())
     heartbeat()
     from swellchart.worker.archive_job import add_archive_job
 

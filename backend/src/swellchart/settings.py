@@ -273,6 +273,12 @@ class AlertSettings(_Section):
     news_macro: bool = False
     news_exchange: bool = False
     news_per_hour: int = Field(default=4, ge=1, le=20)
+    # Tree News headlines in the news alerts above, on the same topics and within the same limit
+    # (#140). Off unless the member asks: posts are fast and anyone may be wrong.
+    news_tree: bool = False
+    # A message on each sudden move of Bitcoin (#140). Off unless the member asks for it; its
+    # limits are fixed (`moves/alerts.py`).
+    price_move: bool = False
 
     @field_validator("timezone")
     @classmethod

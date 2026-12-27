@@ -1,6 +1,7 @@
 """What leaves the news store for a member: the Telegram alerts of the topics they asked for, and
 the headlines of the daily brief. What counts, and from when, is `marking_version`, through
-`NewsStore.marks` with no source named: the feeds alone. Alert text never reaches the log."""
+`NewsStore.marks`: the feeds, and Tree News in the alerts of a member who asked for it (the brief
+has the feeds alone). Alert text never reaches the log."""
 
 from __future__ import annotations
 
@@ -16,9 +17,9 @@ from swellchart.alerts.model import AlertDraft, BriefMember
 from swellchart.alerts.quiet import in_quiet_hours
 from swellchart.alerts.store import AlertStore
 from swellchart.db import why
-from swellchart.domain import AlertType, NewsTopic
+from swellchart.domain import AlertType, NewsSource, NewsTopic
 from swellchart.news.model import IMPORTANT, Marked
-from swellchart.news.sources import OFFICIAL
+from swellchart.news.sources import FEEDS, OFFICIAL
 from swellchart.news.store import NewsStore
 from swellchart.news.text import alert
 from swellchart.settings import AlertSettings
@@ -87,13 +88,16 @@ class NewsAlertJob:
         """The number of alerts queued."""
         now = self._clock()
         since = now - WINDOW
+        sources = (*FEEDS, NewsSource.TREE)  # who gets Tree's is decided per member
         # The same rule as the marks', one topic at a time: a member with one topic on hears of
         # an item that was first on another one.
         found = sorted(
             (
                 m
                 for topic in (*IMPORTANT, NewsTopic.EXCHANGE)
-                for m in self._news.marks(limit=_READ, since=since, topics=(topic,))
+                for m in self._news.marks(
+                    limit=_READ, since=since, sources=sources, topics=(topic,)
+                )
                 if _fresh(m)
             ),
             key=lambda m: m.version.version,  # of two topics of one item, the earlier version
@@ -122,8 +126,10 @@ class NewsAlertJob:
         for m in found:
             # What arrived in quiet hours is not sent after them either. The brief has it,
             # exchange news excepted.
-            if m.version.topic in topics and not in_quiet_hours(
-                m.version.received_at, s.quiet_hours, tz
+            if (
+                m.version.topic in topics
+                and (s.news_tree or m.version.source is not NewsSource.TREE)
+                and not in_quiet_hours(m.version.received_at, s.quiet_hours, tz)
             ):
                 mine.setdefault(_key(m), m)
         if not mine:
