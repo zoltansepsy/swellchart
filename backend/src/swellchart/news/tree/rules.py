@@ -33,9 +33,18 @@ def _own_name(item: Parsed, account: Account | None) -> str:
     if account is not None:
         return account.own
     if item.kind is NewsKind.NOTICE:
+        if item.author == "TreeBinance":
+            return _EXCHANGE_NAMES["binance.com"]
         host = item.host or ""
         return next((p for h, p in _EXCHANGE_NAMES.items() if on_host(host, (h,))), "")
     return ""
+
+
+# A page that explains something to a customer, mostly of a company's blog: no news.
+_HOW_TO = re.compile(
+    r"(?i)^(?:how to\b|what is (?:a|an|the best way)\b"
+    r"|(?:how|what|why)\b.*(?:\b(?:you|your|my)\b|how does it work|what does it mean))"
+)
 
 
 def _labels(item: Parsed, account: Account | None) -> Labels:
@@ -52,6 +61,8 @@ def _labels(item: Parsed, account: Account | None) -> Labels:
     coins = {NewsAbout.BITCOIN, NewsAbout.ETHER}
     if item.kind is NewsKind.NOTICE and topic is NewsTopic.ETF and not coins & set(about):
         topic = NewsTopic.EXCHANGE
+    if item.kind is NewsKind.ARTICLE and _HOW_TO.search(item.title):
+        about = ()
     return Labels(about, topic)
 
 

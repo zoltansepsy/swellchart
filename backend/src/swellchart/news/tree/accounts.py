@@ -1,8 +1,8 @@
 """The accounts on X whose posts are shown, when a word of `news/topics.py` matches. Code, not
 settings: a change is a release. Each has a role and a reason anyone can check.
 
-Left out on purpose: accounts that mostly report large transfers, famous people whose posts are
-mostly about other things, and accounts of outlets whose terms do not allow this use. Handles
+Well-known people are listed too: the words decide, so their private remarks stay held back. The
+same names count for posts on Truth Social. Handles
 change: `news tree-check` lists the accounts that are really seen, and the worker notes a listed
 account without a post for 30 days."""
 
@@ -18,6 +18,8 @@ class Role(StrEnum):
     EXCHANGE = "exchange"
     SECURITY = "security researcher"
     REPORTER = "crypto reporter"
+    PERSON = "well-known person"
+    FIRM = "company or fund of the market"
 
 
 # On a post of these, a hack with a sum or a word of crypto's machinery counts as crypto news, as on
@@ -34,6 +36,7 @@ class Account:
 
 
 _O, _D, _E, _S, _R = Role.OFFICIAL, Role.DESK, Role.EXCHANGE, Role.SECURITY, Role.REPORTER
+_P, _F = Role.PERSON, Role.FIRM
 
 ACCOUNTS: tuple[Account, ...] = (
     Account("SECGov", _O, "The US securities regulator's own account", "SEC"),
@@ -74,6 +77,26 @@ ACCOUNTS: tuple[Account, ...] = (
     Account("EricBalchunas", _R, "Bloomberg's analyst of exchange-traded funds"),
     Account("JSeyff", _R, "Bloomberg's analyst of exchange-traded funds"),
     Account("NickTimiraos", _R, "The Wall Street Journal's reporter on the Federal Reserve"),
+    Account("CoinDesk", _R, "A crypto news outlet's own account", "(?i:coindesk)"),
+    Account("TheBlock__", _R, "A crypto news outlet's own account", "(?i:the ?block)"),
+    Account("TheBlockCo", _R, "The same outlet's company account", "(?i:the ?block)"),
+    Account("TheBlockUpdates", _R, "The same outlet's account for short news", "(?i:the ?block)"),
+    Account("News_Of_Alpha", _D, "Tree News's own headline account"),
+    Account("TreeNewsFeed", _D, "Tree News's own headline account"),
+    Account("lookonchain", _S, "Widely followed reports from public blockchain data"),
+    Account("ArkhamIntel", _S, "A firm's reports from public blockchain data"),
+    Account("FarsideUK", _F, "Daily flows of the listed funds"),
+    Account("Grayscale", _F, "An issuer of crypto funds", "(?i:grayscale)"),
+    Account("BlackRock", _F, "The largest issuer of bitcoin funds", "(?i:blackrock)"),
+    Account("circle", _F, "The issuer of the USDC stablecoin", "(?i:circle)"),
+    Account("CoinbaseMarkets", _E, "Coinbase's account for markets", "(?i:coinbase(?: assets)?)"),
+    Account("CoinbaseExch", _E, "Coinbase's exchange account", "(?i:coinbase(?: assets)?)"),
+    Account("elonmusk", _P, "His remarks move coin prices"),
+    Account("realDonaldTrump", _P, "The US president's own account"),
+    Account("_RichardTeng", _P, "A chief executive of Binance", "(?i:binance)"),
+    Account("cz_binance", _P, "Binance's founder", "(?i:binance)"),
+    Account("VitalikButerin", _P, "A founder of Ethereum"),
+    Account("saylor", _P, "Chairman of the largest company holding bitcoin"),
 )
 
 _BY_HANDLE = {a.handle.lower(): a for a in ACCOUNTS}

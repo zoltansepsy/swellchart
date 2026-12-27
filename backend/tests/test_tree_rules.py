@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -9,10 +10,11 @@ import pytest
 
 from swellchart.domain import NewsAbout, NewsHeldBack, NewsKind, NewsSource, NewsTopic
 from swellchart.news.sources import name_of
-from swellchart.news.tree import parse, rules
+from swellchart.news.store import MemoryNewsStore
+from swellchart.news.tree import intake, parse, rules
 from swellchart.news.tree.accounts import ACCOUNTS, account_of
 from tests.news_fakes import NOW
-from tests.tree_fakes import article, notice, number, post
+from tests.tree_fakes import article, notice, number, post, quoting, truth
 
 SHOWN = None
 ACCOUNT, REPLY, REPOST = NewsHeldBack.ACCOUNT, NewsHeldBack.REPLY, NewsHeldBack.REPOST
@@ -92,7 +94,7 @@ EXAMPLES: list[tuple[str, dict[str, Any], NewsHeldBack | None]] = [
     ("article not https", article("Bitcoin", "http://news.example.com/a"), KIND),
     ("article with a login", article("Bitcoin", "https://u@news.example.com/a"), KIND),
     ("no source, no post", {"_id": "u1", "title": "Bitcoin", "url": "https://example.com"}, KIND),
-    ("unknown source word", {"_id": "u2", "title": "Bitcoin", "source": "Terminal"}, KIND),
+    ("unknown source word", {"_id": "u2", "title": "Bitcoin", "source": "Proposals"}, KIND),
     ("x link without a number", {"_id": "u3", "title": "Bitcoin", "link": "https://x.com/a"}, KIND),
 ]  # fmt: skip
 
@@ -209,10 +211,10 @@ def test_hostile_types_do_not_raise() -> None:
     assert long.key.startswith("sha256:")
 
 
-def test_an_article_key_drops_the_query() -> None:
+def test_an_article_is_told_apart_by_trees_id() -> None:
     item = parse.read(article("Bitcoin", "https://decrypt.co/1/story?id=2&utm_source=x#top"))
     assert isinstance(item, parse.Parsed)
-    assert (item.key, item.published_at) == ("https://decrypt.co/1/story?id=2", None)
+    assert (item.key, item.published_at) == ("a1", None)
     assert item.link == "https://decrypt.co/1/story?id=2#top"
 
 
@@ -225,7 +227,7 @@ def test_the_topic_of_a_hack() -> None:
 def test_the_account_list_is_well_formed() -> None:
     handles = [a.handle.lower() for a in ACCOUNTS]
     assert len(set(handles)) == len(handles)
-    assert 20 <= len(handles) <= 40
+    assert 20 <= len(handles) <= 60
     for account in ACCOUNTS:
         assert re.fullmatch(r"[A-Za-z0-9_]{1,15}", account.handle), account.handle
         assert 10 <= len(account.why) <= 100
@@ -356,3 +358,212 @@ def test_tracking_parts_of_a_link_are_left_out() -> None:
 def test_the_name_is_the_links_site(link: str | None, name: str) -> None:
     assert name_of(NewsSource.TREE, link) == name
     assert name_of(NewsSource.SEC, link) == "SEC"
+
+
+def read(message: dict[str, Any]) -> parse.Parsed:
+    found = parse.read(message)
+    assert isinstance(found, parse.Parsed)
+    return found
+
+
+def of(source: str, title: str, url: str = "", **more: Any) -> dict[str, Any]:
+    return {"_id": "t1", "source": source, "title": title, "en": title, "url": url, **more}
+
+
+def name(item: parse.Parsed) -> str:
+    return name_of(NewsSource.TREE, item.link, item.author)
+
+
+@pytest.mark.parametrize(
+    ("source", "title", "shown"),
+    [
+        ("REUTERS", "REUTERS: Bitcoin does something", "Bitcoin does something"),
+        ("The Street", "THE STREET: Bitcoin does something", "Bitcoin does something"),
+        ("REUTERS", "MEDIA: Bitcoin does something", "MEDIA: Bitcoin does something"),
+        (None, "REUTERS: Bitcoin does something", "REUTERS: Bitcoin does something"),
+    ],
+)
+def test_the_outlets_name_is_no_part_of_the_headline(
+    source: str | None, title: str, shown: str
+) -> None:
+    message = of("Blogs", title, "https://news.example.com/a", sourceName=source)
+    assert read(message).title == shown
+
+
+def test_the_outlets_name_is_no_subject() -> None:
+    message = of("Blogs", "CRYPTOSLATE: Ten recipes", "https://a.example/a")
+    assert rules.judge(read(message | {"sourceName": "CRYPTOSLATE"}))[0] is WORDS
+
+
+@pytest.mark.parametrize(
+    ("source", "url", "kind", "shown_as"),
+    [
+        ("Terminal", "", NewsKind.ARTICLE, "Terminal headline, via Tree News"),
+        ("Bloomberg", "", NewsKind.ARTICLE, "Bloomberg headline, via Tree News"),
+        ("Binance EN", "", NewsKind.NOTICE, "Binance notice, via Tree News"),
+        (
+            "Binance EN",
+            "https://tree.news/preview_article?id=1",
+            NewsKind.NOTICE,
+            "Binance notice, via Tree News",
+        ),
+        (
+            "usGov",
+            "https://www.whitehouse.gov/invented",
+            NewsKind.GOVERNMENT,
+            "US government release, via Tree News",
+        ),
+        ("usGov", "", NewsKind.GOVERNMENT, "US government release, via Tree News"),
+    ],
+)
+def test_what_tree_itself_says_of_the_origin(
+    source: str, url: str, kind: NewsKind, shown_as: str
+) -> None:
+    item = read(of(source, "Invented bitcoin statement", url))
+    assert (item.kind, item.link, name(item)) == (kind, url or None, shown_as)
+    assert rules.judge(item)[0] is None
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://evil.example/a",
+        "https://tree.news/other?id=1",
+        "http://tree.news/preview_article?id=1",
+    ],
+)
+def test_a_binance_notice_keeps_no_other_link(url: str) -> None:
+    item = read(of("Binance EN", "Invented bitcoin notice", url))
+    assert (item.kind, item.link) == (NewsKind.NOTICE, None)
+
+
+def test_a_binance_notice_of_its_own_name_alone() -> None:
+    assert rules.judge(read(of("Binance EN", "Binance will list a new token")))[0] is WORDS
+
+
+@pytest.mark.parametrize("source", ["Exchanges", "Binance EN", "Blogs"])
+def test_a_page_that_members_wrote_is_held_back(source: str) -> None:
+    url = "https://www.binance.com/en/square/post/1"
+    item = read(of(source, "Invented bitcoin claim", url, sourceName="X"))
+    assert (item.kind, rules.judge(item)[0]) == (NewsKind.UNKNOWN, KIND)
+
+
+def test_an_article_on_trees_own_pages_is_named_by_the_outlet() -> None:
+    url = "https://view.tree.news/stories/invented"
+    message = of("Blogs", "INVENTED DAILY: Bitcoin story", url, sourceName="INVENTED DAILY")
+    item = read(message)
+    assert (item.kind, item.title) == (NewsKind.ARTICLE, "Bitcoin story")
+    assert name(item) == "INVENTED DAILY, via Tree News"
+
+
+@pytest.mark.parametrize(
+    ("url", "with_title"),
+    [
+        ("https://news.example.com/", True),
+        ("https://news.example.com/list#2", True),
+        ("https://news.example.com/a?id=2", False),
+    ],
+)
+def test_two_articles_of_one_address_stay_two(url: str, with_title: bool) -> None:
+    keys = {read(article("Bitcoin one", url, ident=n)).key for n in ("a", "b")}
+    assert keys == {"a", "b"}
+    without = {read(article(t, url, ident="")).key for t in ("Bitcoin one", "Bitcoin two")}
+    assert len(without) == (2 if with_title else 1)
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "What is an invented bitcoin vault?",
+        "How to store your bitcoin at home",
+        "Why did my invented bitcoin order stall",
+        "What is staking and how does it work for ether?",
+    ],
+)
+def test_an_explanation_is_no_news(title: str) -> None:
+    assert rules.judge(read(article(title, "https://blog.example.com/a")))[0] is WORDS
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "What is behind the bitcoin fall",
+        "How bitcoin miners are leaving",
+        "Why bitcoin rose today",
+    ],
+)
+def test_a_question_in_the_news_stays(title: str) -> None:
+    assert rules.judge(read(article(title, "https://news.example.com/a")))[0] is None
+
+
+def test_a_quoted_post_kept_apart_shows_the_accounts_words() -> None:
+    item = read(quoting("Bitcoin indeed", "invented words of someone else about ether"))
+    found, labels = rules.judge(item)
+    assert (found, item.title, labels.about) == (None, "Bitcoin indeed", (NewsAbout.BITCOIN,))
+    assert item.note == "Quotes a post by @invented_other"
+    assert item.link == f"https://x.com/{WU}/status/{number()}"
+
+
+def test_a_quoted_text_that_is_in_the_title_is_not_apart() -> None:
+    item = read(quoting("Bitcoin indeed invented quoted words", "invented quoted words"))
+    assert (rules.judge(item)[0], item.note) == (REPOST, None)
+
+
+def test_a_posts_first_paragraph_is_its_title() -> None:
+    text = "Invented bitcoin headline https://example.com/a\n\nThe rest names ether."
+    item = read(post(WU, text))
+    assert item.title == "Invented bitcoin headline"
+    assert rules.judge(item)[1].about == (NewsAbout.BITCOIN,)
+
+
+def test_a_post_on_truth_social() -> None:
+    item = read(truth())
+    assert (item.kind, item.author, item.published_at) == (NewsKind.POST, "realDonaldTrump", NOW)
+    assert item.link == f"https://truthsocial.com/@realDonaldTrump/{item.key}"
+    assert (name(item), rules.judge(item)[0]) == ("Tree News", None)
+    assert rules.judge(read(truth("invented_person")))[0] is ACCOUNT
+    again = truth()
+    again["info"]["isRetweet"] = True
+    assert rules.judge(read(again))[0] is REPOST
+
+
+def test_a_copy_from_a_chat_server_is_held_back() -> None:
+    message = post(WU, "Bitcoin news") | {"link": "https://discord.com/channels/1/2/3"}
+    assert rules.judge(read(message | {"source": "Twitter"}))[0] is KIND
+
+
+@pytest.mark.parametrize(
+    ("raw", "login"),
+    [
+        ({"time": 1, "user": {"username": "invented"}}, True),
+        ({"user": {}, "title": "Bitcoin"}, False),
+        ({"user": "invented"}, False),
+        ([1], False),
+    ],
+)
+def test_the_answer_to_a_login(raw: object, login: bool) -> None:
+    assert parse.is_login(json.dumps(raw)) is login
+
+
+def test_a_repeat_that_tree_marks() -> None:
+    store = MemoryNewsStore()
+
+    def held(n: str, title: str, repeats: str | None = None) -> NewsHeldBack | None:
+        message = article(title, f"https://news.example.com/{n}", ident=n)
+        item = read(message | ({"old": True, "repeatOf": repeats} if repeats else {}))
+        store.save_pushed([intake.pushed(item, received_at=NOW, seen_after=None, live=True)])
+        return store.pushed[store.stored[-1].id][1]
+
+    assert held("a", "Bitcoin one") is None
+    assert held("b", "Bitcoin one again", "a") is NewsHeldBack.REPEAT
+    assert held("c", "Bitcoin one once more", "b") is NewsHeldBack.REPEAT
+    assert held("d", "Good morning") is WORDS
+    # The one it repeats was never shown: this one is, and the next of the same is not.
+    assert held("e", "Bitcoin two", "d") is None
+    assert held("f", "Bitcoin two again", "d") is NewsHeldBack.REPEAT
+    # Never stored at all.
+    assert held("g", "Bitcoin three", "zz") is None
+    assert held("h", "Bitcoin three again", "zz") is NewsHeldBack.REPEAT
+    assert held("i", "Bitcoin four") is None
+    store.forget()
+    assert held("j", "Bitcoin three", "zz") is None

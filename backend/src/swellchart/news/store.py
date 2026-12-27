@@ -176,7 +176,7 @@ class NewsStore(Protocol):
 
 _COLUMNS = (
     "id, source, item_key, version, title, summary, link, published_at, received_at, seen_after, "
-    "live, listed_at, about, topic"
+    "live, listed_at, about, topic, author"
 )
 _INSERT = (
     "insert into news_headline (source, item_key, version, title, summary, link, published_at, "
@@ -201,6 +201,7 @@ def _row(row: Mapping[str, Any]) -> Row:
         row["listed_at"],
         tuple(NewsAbout(a) for a in row["about"]),
         NewsTopic(row["topic"]),
+        row["author"],
     )
 
 
@@ -257,11 +258,34 @@ def _select(conn: Connection[Any], where: str, params: Any, order: str = "id") -
     return [_row(r) for r in found]
 
 
+_REMEMBERED = 2000
+
+
+class _Repeats:
+    """Tree names what an item repeats. When that one was never shown, the first of its repeats
+    is, and the later ones are held back: which they were is kept in memory only."""
+
+    def __init__(self) -> None:
+        self._first: dict[str, int] = {}
+
+    def get(self, key: str) -> int | None:
+        return self._first.get(key)
+
+    def add(self, key: str, number: int) -> None:
+        self._first.setdefault(key, number)
+        while len(self._first) > _REMEMBERED:
+            del self._first[next(iter(self._first))]
+
+    def clear(self) -> None:
+        self._first.clear()
+
+
 class PostgresNewsStore:
     """`NewsStore` on Postgres. The pool is looked up lazily, so tests can pass their own."""
 
     def __init__(self, pool: ConnectionPool | None = None) -> None:
         self._given = pool
+        self._repeats = _Repeats()
 
     def _pool(self) -> ConnectionPool:
         return self._given or get_pool()
@@ -350,6 +374,8 @@ class PostgresNewsStore:
 
     def save_pushed(self, items: Sequence[PushedItem]) -> int:
         stored = 0
+        shown: list[tuple[str, int]] = []  # repeats shown now, remembered once committed
+        repeated = dict[str, int]()
         with exact_connection(self._pool()) as conn, conn.transaction():
             conn.execute("select pg_advisory_xact_lock(%s, 0)", [_LOCK])
             for item in items:
@@ -373,16 +399,27 @@ class PostgresNewsStore:
                         [item.title, item.key, item.received_at - REPEAT_WITHIN],
                     ).fetchone()
                     repeat_of = None if found is None else found[0]
+                    if repeat_of is None and item.repeats and item.repeats != item.key:
+                        found = conn.execute(
+                            "select coalesce(repeat_of, id) from news_headline where "
+                            "source = 'tree' and item_key = %s and (held_back is null or "
+                            "repeat_of is not null) order by version limit 1",
+                            [item.repeats],
+                        ).fetchone()
+                        repeat_of = found[0] if found else None
+                        repeat_of = repeat_of or repeated.get(item.repeats)
+                        repeat_of = repeat_of or self._repeats.get(item.repeats)
                 held = NewsHeldBack.REPEAT if repeat_of is not None else item.held_back
-                conn.execute(
-                    "insert into news_headline (source, item_key, version, title, link, "
+                number = conn.execute(
+                    "insert into news_headline (source, item_key, version, title, summary, link, "
                     "published_at, received_at, seen_after, live, listed_at, about, topic, kind, "
-                    "author, relayed_at, held_back, repeat_of) values ('tree', %s, %s, %s, %s, "
-                    "%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                    "author, relayed_at, held_back, repeat_of) values ('tree', %s, %s, %s, %s, %s, "
+                    "%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
                     [
                         item.key,
                         version,
                         item.title,
+                        item.note,
                         item.link,
                         item.published_at,
                         item.received_at,
@@ -397,8 +434,13 @@ class PostgresNewsStore:
                         None if held is None else held.value,
                         repeat_of,
                     ],
-                )
+                ).fetchone()
                 stored += 1
+                if number and item.repeats and version == 1 and held is None:
+                    repeated.setdefault(item.repeats, number[0])
+                    shown.append((item.repeats, number[0]))
+        for key, number_shown in shown:
+            self._repeats.add(key, number_shown)
         return stored
 
     def prune_held_back(self, before: datetime, *, limit: int) -> int:
@@ -419,6 +461,7 @@ class PostgresNewsStore:
         return found[0] if found else 0
 
     def forget(self) -> int:
+        self._repeats.clear()
         with exact_connection(self._pool()) as conn, conn.transaction():
             conn.execute("select pg_advisory_xact_lock(%s, 0)", [_LOCK])
             count = conn.execute("delete from news_headline where source = 'tree'").rowcount
@@ -622,6 +665,7 @@ class MemoryNewsStore:
         self.stored: list[Row] = []
         self.sources: dict[NewsSource, SourceState] = {}
         self.pushed: dict[int, tuple[PushedItem, NewsHeldBack | None, int | None]] = {}  # by id
+        self._repeats = _Repeats()
         self._lock = threading.Lock()
 
     def states(self) -> dict[NewsSource, SourceState]:
@@ -722,6 +766,19 @@ class MemoryNewsStore:
                         ),
                         None,
                     )
+                    if repeat_of is None and item.repeats and item.repeats != item.key:
+                        repeat_of = next(
+                            (
+                                self.pushed[r.id][2] or r.id
+                                for r in sorted(self.stored, key=lambda r: r.id)
+                                if r.source is NewsSource.TREE
+                                and r.key == item.repeats
+                                and (
+                                    self.pushed[r.id][1] is None or self.pushed[r.id][2] is not None
+                                )
+                            ),
+                            self._repeats.get(item.repeats),
+                        )
                 held = NewsHeldBack.REPEAT if repeat_of is not None else item.held_back
                 number = max((r.id for r in self.stored), default=0) + 1
                 self.stored.append(
@@ -731,7 +788,7 @@ class MemoryNewsStore:
                         item.key,
                         version,
                         item.title,
-                        None,
+                        item.note,
                         item.link,
                         item.published_at,
                         item.received_at,
@@ -740,9 +797,12 @@ class MemoryNewsStore:
                         item.listed_at,
                         () if held else item.labels.about,
                         item.labels.topic,
+                        item.author,
                     )
                 )
                 self.pushed[number] = (item, held, repeat_of)
+                if item.repeats and version == 1 and held is None:
+                    self._repeats.add(item.repeats, number)
                 stored += 1
         return stored
 
@@ -763,6 +823,7 @@ class MemoryNewsStore:
         return len(old)
 
     def forget(self) -> int:
+        self._repeats.clear()
         with self._lock:
             kept = [r for r in self.stored if r.source is not NewsSource.TREE]
             count, self.stored = len(self.stored) - len(kept), kept

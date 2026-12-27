@@ -24,6 +24,7 @@ from swellchart.news.clean import (
     plain_text,
     safe_link,
 )
+from swellchart.news.sources import TREE_HOSTS
 
 # Hosts whose links are kept, each with its subdomains.
 EXCHANGE_HOSTS = (
@@ -39,6 +40,17 @@ DIRECT_HOSTS = (
     "coindesk.com", "thedefiant.io", "federalreserve.gov", "bea.gov", "sec.gov", "cftc.gov",
     "status.coinbase.com",
 )  # fmt: skip
+
+# What Tree says of an item's origin in `source`. Tree sets it, not whoever wrote the item, so
+# these four are taken at their word, with or without a link.
+_TRUSTED = {
+    "Terminal": (NewsKind.ARTICLE, "TreeTerminal"),
+    "Bloomberg": (NewsKind.ARTICLE, "TreeBloomberg"),
+    "Binance EN": (NewsKind.NOTICE, "TreeBinance"),
+    "usGov": (NewsKind.GOVERNMENT, "TreeGov"),
+}
+_END_LINKS = re.compile(r"(?:(?:^|\s)https?://\S+)+$")
+_TRUTH_POST = re.compile(r"/@([A-Za-z0-9_]{1,50})/([0-9]{1,19})/?", re.ASCII)
 
 # A name under a domain, not an address by number or one without a dot.
 _DOMAIN = re.compile(r"(?:[a-z0-9\-]+\.)+(?:[a-z]{2,}|xn--[a-z0-9\-]+)", re.ASCII)
@@ -81,6 +93,8 @@ class Parsed:
     thread: bool = False
     quoted: bool = False  # may hold someone else's words, and none were cut off
     other_name: bool = False  # the title names another account than the link does
+    note: str | None = None  # "Quotes a post by @x"
+    repeats: str | None = None  # the key of the item Tree says this one repeats
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,6 +146,48 @@ def _post(link: str) -> tuple[str, str] | None:
     return None if found is None else (found[1], found[2])
 
 
+def _truth_post(link: str) -> tuple[str, str] | None:
+    """The handle and number of a link to a post on Truth Social."""
+    try:
+        parts = urlsplit(link)
+    except ValueError:
+        return None
+    if parts.scheme != "https" or parts.netloc != "truthsocial.com":
+        return None
+    found = _TRUTH_POST.fullmatch(parts.path)
+    return None if found is None else (found[1], found[2])
+
+
+def _words(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+def _quoted(message: dict[str, Any]) -> tuple[str, str]:
+    """The text of the quoted post and its author's handle, where the message keeps them apart."""
+    info = message.get("info")
+    user = info.get("quotedUser") if isinstance(info, dict) else None
+    if not isinstance(user, dict):
+        return "", ""
+    return _text(user, "text"), _text(user, "screen_name")
+
+
+def _first_paragraph(text: str) -> str:
+    """A post's title and body run together. Links at its end are left out: they say nothing,
+    and an outlet's post of its own article would else not read as that headline."""
+    for part in re.split(r"\n[^\S\n]*\n", text):
+        if found := one_line(_END_LINKS.sub("", part.rstrip()), MAX_TITLE):
+            return found
+    return ""
+
+
+def _without_outlet(title: str, message: dict[str, Any]) -> str:
+    """ "REUTERS: ..." from REUTERS: the outlet's name is no part of the headline."""
+    name = one_line(_text(message, "sourceName"), MAX_TITLE)
+    if name and title.casefold().startswith(name.casefold() + ":"):
+        return title[len(name) + 1 :].strip()
+    return title
+
+
 def _checked_link(link: str, host: str) -> str | None:
     listed = (*EXCHANGE_HOSTS, *GOVERNMENT_HOSTS, *DIRECT_HOSTS)
     if not link.startswith("https://"):
@@ -148,6 +204,25 @@ def _article_link(link: str, host: str) -> str | None:
         return None
     safe = safe_link(link, host)
     return None if safe is None else _without_tracking(safe)
+
+
+def _preview_link(link: str) -> str | None:
+    """Tree's own page of a notice that has no other."""
+    safe = safe_link(link, "tree.news") if link.startswith("https://tree.news/") else None
+    return safe if safe and urlsplit(safe).path == "/preview_article" else None
+
+
+def _member_page(link: str, host: str) -> bool:
+    """Binance Square: written by members."""
+    try:
+        return on_host(host, ("binance.com",)) and "square" in urlsplit(link).path.split("/")
+    except ValueError:
+        return False
+
+
+def _origin(message: dict[str, Any]) -> str | None:
+    """The outlet Tree names, in a form that can be stored."""
+    return re.sub(r"[^A-Za-z0-9]+", "_", _text(message, "sourceName")).strip("_")[:50] or None
 
 
 def _without_tracking(link: str) -> str:
@@ -167,10 +242,14 @@ def _post_text(message: dict[str, Any], handle: str, *, is_quote: bool) -> tuple
     texts = [named.sub("", plain_lines(_text(message, f)), count=1) for f in ("en", "body")]
     texts.append(joined)
     chosen = next((t for t in texts if one_line(t, MAX_TITLE)), "")
+    # The quoted text kept apart, and not in the title: the title is the account's alone.
+    theirs = _words(plain_lines(_quoted(message)[0]))
+    if theirs and theirs[:40] not in _words(chosen):
+        return _first_paragraph(chosen), False
     suspected = is_quote or any(_QUOTE.search(t) for t in texts)
     quote = _QUOTE.search(chosen)
     own = chosen if quote is None else chosen[: quote.start()]
-    return one_line(own, MAX_TITLE), suspected and quote is None
+    return _first_paragraph(own), suspected and quote is None
 
 
 def _names_another(message: dict[str, Any], handle: str) -> bool:
@@ -180,6 +259,41 @@ def _names_another(message: dict[str, Any], handle: str) -> bool:
 
 def _key(raw: str) -> str:
     return raw if len(raw) <= MAX_KEY else "sha256:" + hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _many_pages(link: str) -> bool:
+    """A home page, or an address whose pages differ only after "#"."""
+    try:
+        parts = urlsplit(link)
+    except ValueError:
+        return True
+    return parts.path in ("", "/") or bool(parts.fragment)
+
+
+def _made_of(
+    message: dict[str, Any], source: str, link: str, host: str
+) -> tuple[NewsKind, str | None, str | None]:
+    """The kind, the link that is safe to keep, and what the name shown needs of Tree's words."""
+    listed = _checked_link(link, host)  # an exchange, a government, or a source read directly
+    if _member_page(link, host):
+        return NewsKind.UNKNOWN, listed, None
+    if source in _TRUSTED:
+        kind, origin = _TRUSTED[source]
+        if kind is NewsKind.ARTICLE:
+            return kind, _article_link(link, host), origin
+        if kind is NewsKind.NOTICE:
+            return kind, listed or _preview_link(link), origin
+        return kind, listed, origin
+    # Otherwise a notice or a government page only with a checked link to prove who wrote it.
+    proven = "" if listed is None else host
+    if _EXCHANGE_SOURCES.match(source) and on_host(proven, EXCHANGE_HOSTS):
+        return NewsKind.NOTICE, listed, None
+    if on_host(proven, GOVERNMENT_HOSTS):
+        return NewsKind.GOVERNMENT, listed, None
+    if source == "Blogs" and (article := _article_link(link, host)):
+        tree_page = on_host(host, TREE_HOSTS)
+        return NewsKind.ARTICLE, article, _origin(message) if tree_page else None
+    return NewsKind.UNKNOWN, listed, None
 
 
 def read(message: object) -> Parsed | Skipped:
@@ -195,61 +309,82 @@ def read(message: object) -> Parsed | Skipped:
     relayed = _time(sent) if isinstance(sent, int | float) else None
     source = _text(message, "source")
 
-    if post := _post(link):
+    mark = message.get("repeatOf")
+    repeats = _key(mark) if isinstance(mark, str) and mark else None
+    truth = _truth_post(link)
+    if post := _post(link) or truth:
         handle, number = post
         title, quoted = _post_text(message, handle, is_quote=bool(info.get("isQuote")))
         if not title:
             # Nothing of its own: a post of a picture or a video, or of a quote alone.
             return Skipped(no_text=True, fields=fields)
-        posted = (int(number) >> 22) + _X_EPOCH_MS
+        # Both numbers hold their time: X's from its own epoch, Truth Social's from 1970.
+        posted = (int(number) >> 16) if truth else (int(number) >> 22) + _X_EPOCH_MS
+        known = int(number) >= 1 << (16 if truth else 22)
+        quoted_by = _quoted(message)[1] if info.get("isQuote") else ""
+        note = None
+        if not quoted and re.fullmatch(r"[A-Za-z0-9_]{1,50}", quoted_by):
+            note = f"Quotes a post by @{quoted_by}"
         return Parsed(
             key=number,
             kind=NewsKind.POST,
             author=handle,
             title=title,
-            link=f"https://x.com/{handle}/status/{number}",
-            published_at=_time(posted) if int(number) >= 1 << 22 else None,
+            link=(
+                f"https://truthsocial.com/@{handle}/{number}"
+                if truth
+                else f"https://x.com/{handle}/status/{number}"
+            ),
+            published_at=_time(posted) if known else None,
             relayed_at=relayed,
-            host="x.com",
+            host="truthsocial.com" if truth else "x.com",
             reply=info.get("isReply") is True or title.startswith("@"),
             repost=info.get("isRetweet") is True or title.startswith("RT @"),
             thread=info.get("isSelfReply") is True,
             quoted=quoted,
             other_name=_names_another(message, handle),
+            note=note,
+            repeats=repeats,
         )
 
     if not any(_text(message, f) for f in ("title", "en", "body")):
         return Skipped(no_text=False, fields=fields)
     # Never the body: of an article it is the article.
     title = plain_text(_text(message, "en") or _text(message, "title"), MAX_TITLE)
+    title = _without_outlet(title, message)
     if not title:
         return Skipped(no_text=True, fields=fields)
+    kind, safe, origin = _made_of(message, source, link, host)
+    # Tree's id tells items apart, also two with one address. Without one, the address does, and
+    # the title where the address alone may stand for many pages.
     ident = _text(message, "_id") or _text(message, "id")
-    safe = _checked_link(link, host)
-    # A notice or a government page only with a checked link to prove who wrote it.
-    proven = "" if safe is None else host
-    kind = NewsKind.UNKNOWN
-    if _EXCHANGE_SOURCES.match(source) and on_host(proven, EXCHANGE_HOSTS):
-        kind = NewsKind.NOTICE
-    elif on_host(proven, GOVERNMENT_HOSTS):
-        kind = NewsKind.GOVERNMENT
-    elif source == "Blogs" and (article := _article_link(link, host)):
-        kind, safe = NewsKind.ARTICLE, article
-    # An article is its address; the query stays, as it may say which article.
-    address = safe.split("#", 1)[0] if kind is NewsKind.ARTICLE and safe else ""
-    key = address or ident or safe or link
+    key = ident or safe or link
+    if not ident and key and _many_pages(key):
+        key = f"{key} {title}"
     if not key or not key.isprintable():
         return Skipped(no_text=False, fields=fields)
     return Parsed(
         key=_key(key),
         kind=kind,
-        author=None,
+        author=origin,
         title=title,
         link=safe,
         published_at=None,  # Tree's time is not the publisher's
         relayed_at=relayed,
         host=host or None,
+        repeats=repeats,
     )
+
+
+def is_login(raw: str | bytes) -> bool:
+    """The server's answer to an accepted login: it names the user, which is never read."""
+    try:
+        message = json.loads(raw)
+    except (ValueError, RecursionError):
+        return False
+    if not isinstance(message, dict) or not isinstance(message.get("user"), dict):
+        return False
+    return not any(_text(message, f) for f in ("title", "en", "body"))
 
 
 def read_raw(raw: str | bytes) -> Parsed | Skipped:

@@ -6,6 +6,7 @@ nothing of an error but its kind."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import random
 import re
@@ -52,12 +53,14 @@ BREAK = timedelta(seconds=60)
 
 # The request for the last items after a break: for what the break missed, never older history.
 CATCH_UP_PERMITTED = True
-CATCH_UP_URL = "https://news.treeofalpha.com/api/news?limit=100"
+CATCH_UP_URL = "https://news.treeofalpha.com/api/news?limit=300"
 CATCH_UP_AFTER = timedelta(minutes=3)  # that list is delayed
 CATCH_UP_APART = timedelta(minutes=5)
 CATCH_UP_BYTES = 5 * 2**20
-CATCH_UP_WITHIN_S = 30.0  # for the whole answer
+CATCH_UP_WITHIN_S = 30.0  # for the whole request
 CATCH_UP_MOST = timedelta(days=1)  # of a longer break, the last day
+CATCH_UP_BEFORE = timedelta(minutes=2)  # a break may have begun before it was noticed
+CATCH_UP_ITEMS = 500
 
 _REFUSAL = re.compile(r"(?i)invalid|unauthori[sz]ed|forbidden|denied")
 
@@ -138,6 +141,8 @@ def pushed(
         live=live,
         held_back=held,
         labels=labels,
+        note=item.note,
+        repeats=item.repeats,
     )
 
 
@@ -161,7 +166,7 @@ class Receiver:
         self._silence_told = False
         self._last_heard: datetime | None = None
         self._connected_at: float | None = None
-        self._got_item = False  # on this connection
+        self._accepted = False  # this connection: an item, or an answer to the login
         self.failures = self.refusals = 0
         self._delays: deque[float] = deque(maxlen=100)
         self._skipped: Counter[tuple[str, ...]] = Counter()
@@ -179,7 +184,7 @@ class Receiver:
     def attempt(self, stop: threading.Event) -> float:
         """One connection from start to end; the seconds to wait before the next."""
         self._connected_at = None
-        self._got_item = False
+        self._accepted = False
         failed: TreeError | None = None
         try:
             self._listen(stop)
@@ -193,14 +198,14 @@ class Receiver:
         lived = None if self._connected_at is None else self._mono() - self._connected_at
         if lived is not None and lived >= STEADY_S:
             self.failures = self.refusals = 0
-        if self._got_item:  # the key works
+        if self._accepted:  # the key works
             self.refusals = 0
         if failed is None:  # stopped, or reconnecting after silence
             return FIRST_WAIT_S
         # Refused at the handshake, or shortly after the login and before any item. A close code
         # that comes later is an ordinary disconnect, whatever its number.
         refused = failed.kind == "refused" and (
-            lived is None or (lived <= REFUSAL_WITHIN_S and not self._got_item)
+            lived is None or (lived <= REFUSAL_WITHIN_S and not self._accepted)
         )
         if failed.kind == "refused" and not refused:
             failed = TreeError("closed", failed.code)
@@ -250,7 +255,7 @@ class Receiver:
             self._inbox.mark_break(self._last_heard, now)
         self._inbox.heard = self._last_heard = now
         self._inbox.failure = None
-        # The server does not answer a login: what it thinks of the key shows later.
+        # An accepted login is answered with the user's account: see `_take`.
         log.info("tree: connected; login sent" if self._key else "tree: connected without a key")
 
     def _quiet_too_long(self) -> bool:
@@ -271,16 +276,20 @@ class Receiver:
     def _take(
         self, raw: str | bytes, received_at: datetime, seen_after: datetime, *, proven: bool
     ) -> None:
+        if parse.is_login(raw):  # nothing of it is read or logged, and no word searched in it
+            self._accepted = True
+            log.info("tree: login accepted")
+            return
         item = parse.read_raw(raw)
         if isinstance(item, parse.Skipped):
             if item.no_text:
-                self._got_item = True
+                self._accepted = True
                 self._no_text += 1
             else:
                 self._refusal(raw)
                 self._skipped[item.fields] += 1
             return
-        self._got_item = True
+        self._accepted = True
         self._last_item = self._mono()
         self._quiet_retried = self._silence_told = False
         live = False
@@ -338,29 +347,35 @@ class Receiver:
         self._no_text = self._inbox.dropped = 0
 
 
-def recent_items(
-    received_at: datetime, *, transport: httpx.BaseTransport | None = None
-) -> list[PushedItem]:
-    """Tree's list of recent items, asked once: none of them counts as received live."""
+async def _fetch(transport: httpx.AsyncBaseTransport | None) -> bytes:
     body = bytearray()
-    deadline = time.monotonic() + CATCH_UP_WITHIN_S
-    with (
-        httpx.Client(
+    async with (
+        httpx.AsyncClient(
             transport=transport, timeout=10, follow_redirects=False, trust_env=False
         ) as web,
         web.stream("GET", CATCH_UP_URL) as answer,
     ):
         answer.raise_for_status()
-        for part in answer.iter_bytes():
+        async for part in answer.aiter_bytes():
             body += part
-            if len(body) > CATCH_UP_BYTES or time.monotonic() > deadline:
-                raise ValueError("too large or too slow")
-    listed = httpx.Response(200, content=bytes(body)).json()
+            if len(body) > CATCH_UP_BYTES:
+                raise ValueError("too large")
+    return bytes(body)
+
+
+def recent_items(
+    received_at: datetime, *, transport: httpx.AsyncBaseTransport | None = None
+) -> list[PushedItem]:
+    """Tree's list of recent items, asked once: none of them counts as received live."""
+    # One limit for all of it, headers too: a server that sends a byte a second meets every
+    # limit per read.
+    body = asyncio.run(asyncio.wait_for(_fetch(transport), CATCH_UP_WITHIN_S))
+    listed = httpx.Response(200, content=body).json()
     if not isinstance(listed, list):
         raise ValueError("not a list")
     return [
         pushed(item, received_at=received_at, seen_after=None, live=False)
-        for message in listed[:200]
+        for message in listed[:CATCH_UP_ITEMS]
         if isinstance(item := parse.read(message), parse.Parsed)
     ]
 
@@ -419,20 +434,23 @@ class Writer:
                 log.error("tree: writer: %s", type(error).__name__)
 
     def _save(self) -> None:
-        group = self._inbox.take()
-        if not group:
-            return
+        if group := self._inbox.take():
+            self._store_group(group, queued=True)
+
+    def _store_group(self, group: Sequence[PushedItem], *, queued: bool) -> None:
+        """`queued`: from the queue, so what the database cannot take now goes back to it."""
         try:
             self._store.save_pushed(group)
         except (IntegrityError, DataError):
-            self._one_by_one(group)
+            self._one_by_one(group, queued=queued)
         except DatabaseError:  # the database is away: all of it can wait
-            self._inbox.put_back(group)
+            if queued:
+                self._inbox.put_back(group)
             raise
         except Exception:
-            self._one_by_one(group)
+            self._one_by_one(group, queued=queued)
 
-    def _one_by_one(self, group: Sequence[PushedItem]) -> None:
+    def _one_by_one(self, group: Sequence[PushedItem], *, queued: bool) -> None:
         """An item that cannot be stored must not lose the others, or hold them back for good."""
         dropped, why, first = 0, "", self._clock()
         for at, item in enumerate(group):
@@ -441,13 +459,16 @@ class Writer:
             except (IntegrityError, DataError) as exc:
                 dropped, why, first = dropped + 1, db.why(exc), min(first, item.received_at)
             except DatabaseError:
-                self._inbox.put_back(group[at:])
+                if queued:
+                    self._inbox.put_back(group[at:])
                 raise
             except Exception as error:
                 dropped, why = dropped + 1, type(error).__name__
                 first = min(first, item.received_at)
         if dropped:
-            self._inbox.mark_break(first, self._clock())
+            # Of the list of recent items no new break: it would be asked for again for ever.
+            if queued:
+                self._inbox.mark_break(first, self._clock())
             log.error("tree: %d items could not be stored and are dropped: %s", dropped, why)
 
     def _state(self) -> None:
@@ -508,17 +529,24 @@ class Writer:
         broken = self._inbox.take_break()
         assert broken is not None  # noqa: S101 - only this thread takes it
         self._asked = now
-        start, end = max(broken[0], now - CATCH_UP_MOST), broken[1]
+        start, end = max(broken[0] - CATCH_UP_BEFORE, now - CATCH_UP_MOST), broken[1]
         try:
             items = self._catch_up(now)
-        except (httpx.HTTPError, ValueError) as error:
+        except (httpx.HTTPError, ValueError, TimeoutError) as error:
             log.warning("tree: the list of recent items was not read: %s", type(error).__name__)
             return
-        items = [i for i in items if _missed(i, start, end)]
+        items = sorted(
+            (i for i in items if _missed(i, start, end)),
+            key=lambda i: i.relayed_at or i.received_at,  # an original before its repeats
+        )
         log.info("tree: %d items of a break read from the list of recent items", len(items))
         # Straight to the store: the queue is for what arrives now.
-        for at in range(0, len(items), GROUP):
-            self._store.save_pushed(items[at : at + GROUP])
+        try:
+            for at in range(0, len(items), GROUP):
+                self._store_group(items[at : at + GROUP], queued=False)
+        except Exception:
+            self._inbox.mark_break(*broken)  # asked again, after the usual pause
+            raise
 
 
 def start(

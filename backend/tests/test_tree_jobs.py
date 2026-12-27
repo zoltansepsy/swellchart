@@ -164,7 +164,7 @@ def test_the_articles_of_a_day_are_counted_by_host(caplog: pytest.LogCaptureFixt
     store = MemoryNewsStore()
 
     def stored(n: int, host: str, *, after: timedelta = -DAY / 2) -> None:
-        message = article(f"Invented {n}", f"https://{host}/{n}")
+        message = article(f"Invented {n}", f"https://{host}/{n}", ident=f"a{n}")
         item = parse.read(message)
         assert isinstance(item, parse.Parsed)
         received = NOW + after

@@ -30,7 +30,7 @@ from tests.alert_fakes import WEB, MemoryAlertStore
 from tests.conftest import TRADER_ID, Headers
 from tests.news_fakes import NOW, Clock, all_fixtures
 from tests.test_news_store_pg import URL, _empty
-from tests.tree_fakes import article
+from tests.tree_fakes import article, quoting
 
 pytestmark = pytest.mark.skipif(not URL, reason="SWELLCHART_TEST_DATABASE_URL is not set")
 
@@ -230,3 +230,33 @@ def test_an_item_is_named_after_the_site_of_its_link(
     found = get(api, trader, "/news?source=tree")["headlines"]
     assert [h["name"] for h in found] == ["CoinDesk", "Tree News"]
     assert api.get("/news?source=tree").status_code == 401  # members only
+
+
+def test_a_repeat_that_tree_marks_and_the_note_of_a_quote(pool: ConnectionPool) -> None:
+    store = PostgresNewsStore(pool)
+
+    def save(message: dict[str, Any]) -> None:
+        item = parse.read(message)
+        assert isinstance(item, parse.Parsed)
+        store.save_pushed([pushed(item, received_at=NOW, seen_after=None, live=False)])
+
+    save(article("Good morning", "https://news.example.com/a", ident="a"))
+    for n in ("b", "c"):
+        message = article(f"Bitcoin {n}", f"https://news.example.com/{n}", ident=n)
+        save(message | {"repeatOf": "a"})
+    save(article("Bitcoin d", "https://news.example.com/d", ident="d") | {"repeatOf": "b"})
+    save(quoting("Bitcoin indeed", "invented words of someone else"))
+    with pool.connection() as conn:
+        found = conn.execute(
+            "select title, held_back, summary from news_headline order by id"
+        ).fetchall()
+    assert [(title, held) for title, held, _ in found] == [
+        ("Good morning", "words"),
+        ("Bitcoin b", None),
+        ("Bitcoin c", "repeat"),
+        ("Bitcoin d", "repeat"),
+        ("Bitcoin indeed", None),
+    ]
+    assert found[-1][2] == "Quotes a post by @invented_other"
+    [shown] = [h for h in store.headlines(limit=9, sources=[NewsSource.TREE]) if h.first.author]
+    assert (shown.latest.author, shown.latest.summary) == ("WuBlockchain", found[-1][2])

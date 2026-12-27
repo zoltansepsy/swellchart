@@ -223,9 +223,27 @@ def link_host(link: str | None) -> str:
         return ""
 
 
-def name_of(source: NewsSource, link: str | None) -> str:
-    """The name shown with a headline. A post, or an item without a link, is "Tree News"."""
+# What Tree says of an item itself, kept where a post keeps its handle: these values stand for it.
+TREE_SOURCE_NAMES = {
+    "TreeTerminal": "Terminal headline, via Tree News",
+    "TreeBloomberg": "Bloomberg headline, via Tree News",
+    "TreeBinance": "Binance notice, via Tree News",
+    "TreeGov": "US government release, via Tree News",
+}
+POST_HOSTS = ("x.com", "truthsocial.com")
+TREE_HOSTS = ("tree.news", "treeofalpha.com")
+
+
+def name_of(source: NewsSource, link: str | None, author: str | None = None) -> str:
+    """The name shown with a headline; a post is "Tree News". `author`: of a post its handle; of
+    another item what Tree called it, for a source in `TREE_SOURCE_NAMES` or a page of Tree's."""
     host = link_host(link)
-    if source is not NewsSource.TREE or host in ("", "x.com"):
+    if source is not NewsSource.TREE or host in POST_HOSTS:
+        return NAMES[source]
+    if author in TREE_SOURCE_NAMES:
+        return TREE_SOURCE_NAMES[author]
+    if any(host == h or host.endswith("." + h) for h in TREE_HOSTS):
+        return f"{author.replace('_', ' ')}, via Tree News" if author else NAMES[source]
+    if not host:
         return NAMES[source]
     return next((n for h, n in _OUTLETS.items() if host == h or host.endswith("." + h)), host)

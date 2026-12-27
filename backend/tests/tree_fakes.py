@@ -68,8 +68,32 @@ def notice(
     }
 
 
-def article(title: str, url: str, *, at: datetime = NOW) -> dict[str, Any]:
-    return {"_id": "a1", "title": title, "source": "Blogs", "url": url, "time": millis(at)}
+def article(title: str, url: str, *, at: datetime = NOW, ident: str = "a1") -> dict[str, Any]:
+    return {"_id": ident, "title": title, "source": "Blogs", "url": url, "time": millis(at)}
+
+
+def truth(
+    handle: str = "realDonaldTrump", text: str = "Invented words on bitcoin", *, serial: int = 1
+) -> dict[str, Any]:
+    ident = str((millis(NOW) << 16) + serial)
+    return {
+        "_id": ident,
+        "source": "Twitter",
+        "title": f"Invented Name (@{handle}): {text}",
+        "url": f"https://truthsocial.com/@{handle}/{ident}",
+        "info": {"isReply": False, "isRetweet": False, "isQuote": False, "truthId": "1"},
+        "time": millis(NOW),
+    }
+
+
+def quoting(text: str, quoted: str, *, handle: str = "WuBlockchain") -> dict[str, Any]:
+    """A quoted post as it comes: the other account's words apart, the address ending in "#"."""
+    message = post(handle, "", isQuote=True)
+    message["title"] = f"Invented Name (@{handle}): {text}"
+    del message["body"]
+    message["url"] = message.pop("link") + "#"
+    message["info"]["quotedUser"] = {"screen_name": "invented_other", "text": quoted}
+    return message
 
 
 def quiet_server_logger() -> logging.Logger:

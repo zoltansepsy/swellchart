@@ -392,8 +392,8 @@ list offers it.
   a text, and writes nothing to the database. `--sample <file>` also keeps raw messages in a file; keep it out of the
   repository and delete it afterwards. From Railway's shell it uses the worker's key.
 - **Switch on:** `TREE_NEWS_ENABLED=true` on the worker, and `TREE_NEWS_API_KEY` if there is one. Redeploy the worker.
-  Its log says `tree: connected; login sent`, or `tree: connected without a key`. The server does not answer a login:
-  a key it does not accept shows afterwards, as `tree: refused`. The switch takes `true` or `false` (also `1`, `0`,
+  Its log says `tree: connected; login sent` and then `tree: login accepted`, or `tree: connected without a key`. A key
+  the server does not accept shows as `tree: refused`. With a free key Tree sends articles 5 s late. The switch takes `true` or `false` (also `1`, `0`,
   `yes`, `no`, `on`, `off`); anything else is off, with one line in the log that says so.
 - **Switch off:** remove `TREE_NEWS_ENABLED` (or set it `false`) and redeploy the worker. No thread and no connection
   start; what was stored stays.
@@ -409,7 +409,7 @@ list offers it.
 - **A deployment or restart** closes the connection and stores what waits before the worker stops. What Tree sends
   while no worker is connected is not received.
 - **After a break,** a restart included, the worker asks Tree's list of recent items once and keeps what lies in the
-  break, at most its last day, never as received live. The list holds 100 items, so a long break is filled in part.
+  break, at most its last day, never as received live. Up to 300 items are asked for, about three days of them when this was measured.
   `CATCH_UP_PERMITTED` in `news/tree/intake.py` switches this off.
 - **Noisy outlets:** the `tree_prune` job logs once a day how many articles came from each site.
 

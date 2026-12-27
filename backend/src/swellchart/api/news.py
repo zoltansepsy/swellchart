@@ -85,7 +85,7 @@ def _headline(h: Headline) -> HeadlineOut:
     return HeadlineOut(
         id=first.id,
         source=first.source,
-        name=name_of(first.source, latest.link),
+        name=name_of(first.source, latest.link, latest.author),
         title=latest.title,
         summary=latest.summary,
         link=latest.link,

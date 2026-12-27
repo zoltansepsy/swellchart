@@ -7,15 +7,16 @@ Newest first. Each entry says what was decided, why, and what would change it.
 
 - **Off until switched on** (`TREE_NEWS_ENABLED`), and the owner sees the account list first.
 - **A list of accounts, not a ranking:** official bodies, headline desks, exchanges, security researchers and crypto
-  reporters, each with a public reason. Left out: transfer watchers, famous people who mostly post about other things,
-  accounts of outlets whose terms do not allow this use. The owner approved the list. A security researcher's or reporter's hack with a sum counts as
+  reporters, firms and well-known people, each with a public reason. The owner wants to use what Tree delivers, so
+  outlets and well-known people are on it; the word lists keep their private remarks out. A security researcher's or reporter's hack with a sum counts as
   crypto news, as on a crypto news site.
 - **Articles of every outlet are shown while the app is a closed beta** (the owner's decision); the sources' terms are
   checked before it is opened to others. The items stay for signed-in members, with no public page and no export. An
   item is named after the site of its link.
-- **A doubt about who wrote something holds it back.** No sample of a quoted post was seen, so the signs of one are
-  guesses: what follows a sign is cut off, and a post marked as a quote with nothing to cut is not shown. A notice or a
-  government page without a checked link on a listed host is of unknown kind.
+- **A doubt about who wrote something holds it back.** A quoted post usually comes apart from the account's words;
+  where it does not, what follows a sign of a quote is cut off, and a marked quote with nothing to cut is not shown. A
+  notice or a government page without a checked link on a listed host is of unknown kind, except where Tree itself
+  says the origin (`Terminal`, `Bloomberg`, `Binance EN`, `usGov`): no poster sets that.
 - **The writer's own name is no subject.** An exchange that says its own name is not news of the market, so a listing
   notice that names only the exchange is not shown.
 - **One refusal is not yet "not allowed".** The old and the new worker overlap in a deployment, and the server may turn
@@ -25,8 +26,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **An item without text** (a picture alone) is not stored; one without a safe address is stored without a link.
 - **Missed items are asked for after a break,** for the break alone and at most its last day, and never count as live.
 - **Held back items go after 30 days, whole:** an item with any version that was shown stays.
-- **Seen on the real feed without a key:** the connection is accepted and pings are answered, but very little arrived in
-  ten minutes and no post. Whether posts need the key is not known yet; the account list is checked once there is one.
+- **Seen on the real feed:** without a key very little arrived. Three days of the list of recent items were then used
+  to check the rules: most repeats of one event carry Tree's mark, but not all, so a large story still shows several
+  times.
 - **What would change it:** what the first days of collecting show.
 
 ## 2026-12-26 · Wave counts in plain words (#132)

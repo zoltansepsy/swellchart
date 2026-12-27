@@ -56,7 +56,9 @@ class PushedItem:
 
     key: str
     kind: NewsKind
-    author: str | None  # a post's handle, from its link
+    # A post's handle, from its link. Of another item, what Tree called it, where the name shown
+    # needs it (`news.sources.name_of`).
+    author: str | None
     title: str
     link: str | None
     published_at: datetime | None
@@ -66,6 +68,8 @@ class PushedItem:
     live: bool
     held_back: NewsHeldBack | None
     labels: Labels  # no subject when held back
+    note: str | None = None  # stored as the summary: "Quotes a post by @x"
+    repeats: str | None = None  # the key of the item Tree says this one repeats
 
     @property
     def listed_at(self) -> datetime:
@@ -94,6 +98,7 @@ class Row:
     listed_at: datetime
     about: tuple[NewsAbout, ...]
     topic: NewsTopic
+    author: str | None = None  # `tree` only: see `PushedItem.author`
 
 
 @dataclass(frozen=True, slots=True)

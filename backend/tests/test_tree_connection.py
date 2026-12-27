@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+import socket as sockets
 import threading
 import time
 import urllib.request
@@ -611,7 +612,8 @@ def test_catching_up_after_a_break() -> None:
         post(serial=7, at=inside, text="Bitcoin inside"),
         "rubbish",
         notice(at=inside),
-        post(serial=8, at=start - timedelta(seconds=1), text="Bitcoin before"),
+        post(serial=8, at=start - timedelta(seconds=121), text="Bitcoin before"),
+        post(serial=10, at=start - timedelta(seconds=119), text="Bitcoin just before"),
         notice("Invented bitcoin later", at=NOW + timedelta(seconds=6), ident="n2"),
         # Posted long before, relayed within the break.
         post(serial=9, at=start - timedelta(days=3), text="Bitcoin old") | {"time": millis(inside)},
@@ -628,9 +630,15 @@ def test_catching_up_after_a_break() -> None:
     rows = store.rows(None, None, sources=[TREE])
     assert sorted(r.title for r in rows) == [
         "Bitcoin inside",
+        "Bitcoin just before",
         "Invented exchange lists a bitcoin product",
     ]
-    assert [(r.live, r.seen_after, r.listed_at) for r in rows] == [(False, None, inside)] * 2
+    assert [(r.live, r.seen_after) for r in rows] == [(False, None)] * 3
+    assert [r.listed_at for r in sorted(rows, key=lambda r: r.id)] == [
+        start - timedelta(seconds=119),  # stored in the order of their times
+        inside,
+        inside,
+    ]
     inbox.mark_break(NOW, clock())
     clock.forward(minutes=4)
     writer.tick()  # not within five minutes of the last
@@ -659,6 +667,104 @@ def test_a_restart_of_the_worker_is_a_break_too(down: int, found: bool) -> None:
     inbox.heard = clock.forward(seconds=down)
     Writer(inbox, store, clock=clock, catch_up=lambda _now: []).tick()
     assert inbox.broken == ((NOW, clock()) if found else None)
+
+
+def test_a_list_that_could_not_be_saved_is_asked_again() -> None:
+    class Away(MemoryNewsStore):
+        away = True
+
+        def save_pushed(self, items: Any) -> int:
+            if self.away:
+                raise OperationalError("no database")
+            return super().save_pushed(items)
+
+    inbox, store, clock, asked = Inbox(), Away(), Clock(), list[Any]()
+    broken = (NOW - timedelta(minutes=10), NOW - timedelta(minutes=3))
+    inside = notice(at=NOW - timedelta(minutes=5))
+    writer = Writer(inbox, store, clock=clock, catch_up=listing(asked, inside))
+    inbox.mark_break(*broken)
+    writer.tick()
+    assert (inbox.broken, len(inbox)) == (broken, 0)  # the break, not its items in the queue
+    store.away = False
+    clock.forward(minutes=5)
+    writer.tick()
+    assert (len(asked), len(store.stored), inbox.broken) == (2, 1, None)
+
+
+def test_an_item_of_the_list_that_cannot_be_stored_is_dropped_alone() -> None:
+    class Broken(MemoryNewsStore):
+        def save_pushed(self, items: Any) -> int:
+            if any("story 2" in i.title for i in items):
+                raise RuntimeError("no")
+            return super().save_pushed(items)
+
+    inbox, store = Inbox(), Broken()
+    at = NOW - timedelta(minutes=5)
+    answer = [post(serial=n, at=at, text=f"Bitcoin story {n}") for n in (1, 2, 3)]
+    writer = Writer(inbox, store, clock=Clock(), catch_up=listing([], *answer))
+    inbox.mark_break(NOW - timedelta(minutes=10), NOW - timedelta(minutes=3))
+    writer.tick()
+    assert len(store.stored) == 2
+    assert inbox.broken is None  # else it would be asked for again for ever
+
+
+def test_the_whole_request_has_one_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A server that sends a byte now and then meets every limit per read."""
+    monkeypatch.setattr(intake, "CATCH_UP_WITHIN_S", 0.5)
+    listener = sockets.create_server(("127.0.0.1", 0))
+    done = threading.Event()
+
+    def drip() -> None:
+        connection, _ = listener.accept()
+        with connection:
+            connection.recv(4096)
+            try:
+                for byte in b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" * 20:
+                    if done.wait(0.05):
+                        return
+                    connection.sendall(bytes([byte]))
+            except OSError:
+                return
+
+    threading.Thread(target=drip, daemon=True).start()
+    port = listener.getsockname()[1]
+    monkeypatch.setattr(intake, "CATCH_UP_URL", f"http://127.0.0.1:{port}/")
+    started = time.monotonic()
+    try:
+        with pytest.raises(TimeoutError):
+            intake.recent_items(NOW)
+    finally:
+        done.set()
+        listener.close()
+    assert time.monotonic() - started < 5
+
+
+@pytest.mark.parametrize("name", ["denied_person", "invalid"])
+def test_an_answer_to_the_login_is_not_searched(
+    name: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="swellchart.worker")
+    answer = json.dumps({"time": 1, "user": {"username": name, "id": "4421998", "isSub": False}})
+    fake = Fake(step=1.0)
+    fake.messages = [(0, answer)]
+    inbox = Inbox()
+    receiver = Receiver(
+        inbox,
+        key=KEY,
+        socket=lambda: fake,  # type: ignore[arg-type, return-value]
+        clock=fake.clock,
+        monotonic=lambda: fake.mono,
+    )
+    receiver.refusals = 1
+    fake.fail_at, fake.failure = 10, "refused"
+    wait = receiver.attempt(threading.Event())
+    assert "tree: login accepted" in caplog.text
+    assert name not in caplog.text
+    assert "4421998" not in caplog.text
+    # The key works: what closes the connection later is no refusal.
+    assert receiver.refusals == 0
+    assert wait <= 1.2
+    assert len(inbox) == 0
 
 
 def test_no_request_while_stopping() -> None:
