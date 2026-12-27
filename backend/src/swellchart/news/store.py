@@ -85,6 +85,18 @@ class NewsStore(Protocol):
         """Deletes every row of `tree` and its state; returns the number of headline rows."""
         ...
 
+    def beside(
+        self,
+        unmatched_from: Sequence[str],
+        *,
+        between: tuple[datetime, datetime] | None = None,
+        ids: Sequence[int] | None = None,
+    ) -> list[Headline]:
+        """What may stand beside a price move (#140): the items of any source that are shown, and
+        posts of `unmatched_from` (handles in lower case) held back only because no word matched.
+        `between` is by their place in lists, both ends included; `ids` are first versions'."""
+        ...
+
     def authors(self, since: datetime) -> set[str]:
         """The handles of the stored posts received since."""
         ...
@@ -214,6 +226,20 @@ _ITEMS = (
     "where f.version = 1 and cardinality(latest.about) > 0 "
 )
 _NEWEST_FIRST = "order by f.listed_at desc, f.id desc limit %(limit)s"
+
+
+# The items that may stand beside a price move.
+_BESIDE = (
+    "select f.source, f.item_key from news_headline f "
+    "cross join lateral (select about, held_back, kind, author from news_headline l "
+    "where l.source = f.source and l.item_key = f.item_key "
+    "order by l.version desc limit 1) latest "
+    "where f.version = 1 and f.source = any(%(sources)s) "
+    "and (%(since)s::timestamptz is null or f.listed_at between %(since)s and %(until)s) "
+    "and (%(ids)s::bigint[] is null or f.id = any(%(ids)s)) "
+    "and (cardinality(latest.about) > 0 or (f.source = 'tree' and latest.held_back = 'words' "
+    "and latest.kind = 'post' and lower(latest.author) = any(%(authors)s)))"
+)
 
 
 # The marking version of each item: relevant and important, with no such version before it.
@@ -451,7 +477,9 @@ class PostgresNewsStore:
                 "group by item_key "
                 # By item: with one version shown, the whole item stays.
                 "having bool_and(held_back is not null) and max(received_at) < %s "
-                # Items of a stored price move are to be left out here (#140, price moves).
+                # What stands beside a price move is kept for good (#140).
+                "and not bool_or(exists (select 1 from price_move_headline p "
+                "where p.headline_id = news_headline.id)) "
                 "limit %s), "
                 "gone as (delete from news_headline where source = 'tree' "
                 "and item_key in (select item_key from old)) "
@@ -467,6 +495,24 @@ class PostgresNewsStore:
             count = conn.execute("delete from news_headline where source = 'tree'").rowcount
             conn.execute("delete from news_source where source = 'tree'")
         return count
+
+    def beside(
+        self,
+        unmatched_from: Sequence[str],
+        *,
+        between: tuple[datetime, datetime] | None = None,
+        ids: Sequence[int] | None = None,
+    ) -> list[Headline]:
+        since, until = between or (None, None)
+        params = {
+            "sources": _KNOWN,
+            "since": since,
+            "until": until,
+            "ids": None if ids is None else list(ids),
+            "authors": list(unmatched_from),
+        }
+        with exact_connection(self._pool()) as conn:
+            return _entries(conn, _BESIDE, params)
 
     def authors(self, since: datetime) -> set[str]:
         with exact_connection(self._pool()) as conn:
@@ -667,6 +713,7 @@ class MemoryNewsStore:
         self.pushed: dict[int, tuple[PushedItem, NewsHeldBack | None, int | None]] = {}  # by id
         self._repeats = _Repeats()
         self._lock = threading.Lock()
+        self.of_moves: set[int] = set()  # headline ids beside a price move: never pruned
 
     def states(self) -> dict[NewsSource, SourceState]:
         return dict(self.sources)
@@ -816,6 +863,7 @@ class MemoryNewsStore:
                 rows
                 for rows in items.values()
                 if all(self.pushed[r.id][1] is not None for r in rows)
+                and not any(r.id in self.of_moves for r in rows)
                 and max(r.received_at for r in rows) < before
             ][:limit]
             gone = {r.id for rows in old for r in rows}
@@ -829,6 +877,31 @@ class MemoryNewsStore:
             count, self.stored = len(self.stored) - len(kept), kept
             self.sources.pop(NewsSource.TREE, None)
         return count
+
+    def beside(
+        self,
+        unmatched_from: Sequence[str],
+        *,
+        between: tuple[datetime, datetime] | None = None,
+        ids: Sequence[int] | None = None,
+    ) -> list[Headline]:
+        def unmatched(row: Row) -> bool:
+            if row.id not in self.pushed:
+                return False
+            item, held, _ = self.pushed[row.id]
+            return (
+                held is NewsHeldBack.WORDS
+                and item.kind is NewsKind.POST
+                and (item.author or "").lower() in unmatched_from
+            )
+
+        return [
+            h
+            for h in build_headlines(self.stored)
+            if (between is None or between[0] <= h.first.listed_at <= between[1])
+            and (ids is None or h.first.id in ids)
+            and (h.latest.about or unmatched(h.latest))
+        ]
 
     def article_links(self, since: datetime) -> list[str]:
         with self._lock:

@@ -3,6 +3,24 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27 · Sudden moves: found from stored candles, shown with what was published (#140)
+
+- **Closed one-minute candles, no second price connection:** a move is seen some seconds after the minute closes, which
+  is soon enough to look up what was published.
+- **Large in itself and for the hour, on two markets:** 1.2% in 5 minutes or 2% in 15 is rare enough to be worth a look;
+  six times the usual keeps wild hours from reporting all the time; spot has to move with the perpetual, so that one
+  venue's fault is not reported.
+- **Measured from the extreme to the last close.** A wick that went out and came back within a minute on both markets
+  therefore counts as a move back.
+- **One swing is one move:** the pause and the calm afterwards. A turn the other way within the hour is not reported.
+- **Bitcoin only, by name,** so that a market that gets candles later is not watched by that.
+- **Beside a move, not its cause.** Posts of official bodies, headline desks and the US president stand there even when
+  no word matched: a sudden event may move the price without any of our words. Unlisted accounts never do.
+- **Repeats are joined only when the list is read** (half of the words the same, no other figure): all are stored, so the
+  rule can change. A wrong join would hide news, so the number of the others is given.
+- **Tree News connected** is its state when the move was found; a short break before that, which the list of recent
+  items covers, is not told apart.
+
 ## 2026-12-27 · Tree News: what is shown, and how the connection behaves (#140)
 
 - **Off until switched on** (`TREE_NEWS_ENABLED`), and the owner sees the account list first.
