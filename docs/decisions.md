@@ -22,6 +22,28 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Ether comes after Bitcoin in the backfill order,** so a command without keys finishes Bitcoin even before
   the migration has run.
 
+## 2026-12-27 · The total crypto market cap is sampled and kept (#142)
+
+- **Samples and a line, not candles:** the sources give a figure for a moment, not trades. What happened between two
+  samples is not known. It has its own tables, and nothing that reads candles (swings, counts, alerts, plans, the
+  copilot) can start on it.
+- **CoinMarketCap is the series shown,** by the owner's decision: it has five-minute samples from 2017-08-17, so the
+  history does not start only now. It is the address the web site itself uses, not a documented API, so it can change
+  or stop any day. That is the reason to store it.
+- **Terms:** the app is a closed beta with one user; the sources' terms are checked before it is opened to others.
+  Each series is shown with its source's name and link. A refusal stops the loading and is not worked around.
+- **CoinLore stays as a spare,** collected from the day it is switched on, in case the first one stops. The two are
+  never joined into one line.
+- **Both shares are stored** (Bitcoin's and ether's), which give the total without either. A share the source does
+  not give is null, never zero.
+- **One rule for wrong values where both sides are known** (CoinMarketCap, live and history): a single sample more
+  than 10 % off both sides, or up to six in a row more than 50 % off, are left out. This loses a real move that
+  lasts one sample, and keeps a wrong value that lasts longer; the loader prints the jumps it keeps, to be looked at.
+- **CoinLore waits instead,** as nothing is known of what comes next: a move of more than 10 % is stored once three
+  readings agree.
+- **A frozen source is stored as it speaks.** "Not updating" is what the route says, not a reason to drop rows.
+- **What would change it:** a source refusing, or terms that forbid the use (stop, and delete if they ask).
+
 ## 2026-12-26 · Wave counts in plain words (#132)
 
 - **Screens, tabs, palette and settings say “Wave counts”.** The address `/scenarios`, API and code names, stored

@@ -18,6 +18,7 @@ from swellchart.api.copilot import router as copilot_router
 from swellchart.api.errors import ErrorResponse
 from swellchart.api.gaps import router as gaps_router
 from swellchart.api.market import router as market_router
+from swellchart.api.market_cap import router as market_cap_router
 from swellchart.api.market_context import router as market_context_router
 from swellchart.api.matches import router as matches_router
 from swellchart.api.news import router as news_router
@@ -103,6 +104,7 @@ def create_app() -> FastAPI:
     app.include_router(news_router)
     app.include_router(releases_router)
     app.include_router(market_context_router)
+    app.include_router(market_cap_router)
     return app
 
 
