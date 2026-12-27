@@ -1,0 +1,147 @@
+{
+  "long": {
+    "plan": [
+      ["Entry, limit order", "96,980.0", "zone 95,950.0 to 97,640.0"],
+      ["Stop", "94,950.0", "2.09% below the entry"],
+      ["Target 1", "101,200.0", "4.35% above the entry, zone 101,200.0 to 101,900.0"],
+      ["Reward to risk", "2.03 to 1", "to target 1, after fees and slippage"],
+      ["Planned risk", "$99.82", "1.00% of your $10,000.00"],
+      ["Size", "0.047 BTC", "worth $4,558.06"],
+      [
+        "Liquidation",
+        "≈ 65,138.6about 65,138.6",
+        "32.83% below the entry, 15.7 times as far as the stop. An estimate that assumes isolated margin"
+      ],
+      ["Leverage", "3×", "$1,519.35 margin of $2,000.00 budget, isolated"]
+    ],
+    "position": null,
+    "spot": [
+      ["≈ Plan entry", "≈ 96,912.35about 96,912.35"],
+      ["≈ Entry zone", "≈ 95,882.35–97,572.35about 95,882.35–97,572.35"],
+      ["≈ Plan stop", "≈ 94,882.35about 94,882.35"],
+      ["≈ Invalid below", "≈ 95,052.35about 95,052.35"],
+      ["≈ Plan target 1", "≈ 101,132.35–101,832.35about 101,132.35–101,832.35"],
+      ["≈ Plan target 2", "≈ 104,532.35–105,332.35about 104,532.35–105,332.35"],
+      ["≈ Plan target 3", "≈ 109,832.35–110,732.35about 109,832.35–110,732.35"],
+      ["Price difference, perpetual minus spot", "+67.65 USDT at 12:59"]
+    ]
+  },
+  "short": {
+    "plan": [
+      ["Entry, stop order", "97,450.0"],
+      ["Stop", "99,120.0", "1.71% above the entry"],
+      ["Target 1", "94,300.0", "3.23% below the entry, zone 93,700.0 to 94,300.0"],
+      ["Reward to risk", "2.10 to 1", "to target 1, after fees and slippage"],
+      ["Planned risk", "$99.82", "1.00% of your $10,000.00"],
+      ["Size", "0.055 BTC", "worth $5,359.75"],
+      [
+        "Liquidation",
+        "≈ 101,050.0about 101,050.0",
+        "3.69% above the entry, 2.2 times as far as the stop. An estimate that assumes isolated margin"
+      ],
+      ["Leverage", "24×", "$223.32 margin of $2,000.00 budget, isolated"]
+    ],
+    "position": null,
+    "spot": [
+      ["≈ Plan entry", "≈ 97,382.35about 97,382.35"],
+      ["≈ Plan stop", "≈ 99,052.35about 99,052.35"],
+      ["≈ Invalid above", "≈ 98,912.35about 98,912.35"],
+      ["≈ Plan target 1", "≈ 93,632.35–94,232.35about 93,632.35–94,232.35"],
+      ["≈ Plan target 2", "≈ 91,132.35–91,832.35about 91,132.35–91,832.35"],
+      ["Price difference, perpetual minus spot", "+67.65 USDT at 12:59"]
+    ]
+  },
+  "with a position": {
+    "plan": [
+      ["Plan entry, limit order", "96,980.0", "zone 95,950.0 to 97,640.0"],
+      ["Plan stop", "94,950.0", "2.09% below the entry"],
+      ["Plan target 1", "101,200.0", "4.35% above the entry, zone 101,200.0 to 101,900.0"],
+      ["Plan reward to risk", "2.03 to 1", "to target 1, after fees and slippage"],
+      ["Planned risk", "$99.82", "1.00% of your $10,000.00"],
+      ["Plan size", "0.047 BTC", "worth $4,558.06"],
+      [
+        "Plan liquidation",
+        "≈ 65,138.6about 65,138.6",
+        "32.83% below the entry, 15.7 times as far as the stop. An estimate that assumes isolated margin"
+      ],
+      ["Plan leverage", "3×", "$1,519.35 margin of $2,000.00 budget, isolated"]
+    ],
+    "position": [
+      ["Your entry", "101,250.0", "planned 96,980.0"],
+      ["Your size", "0.12 BTC", "planned 0.047 BTC"],
+      ["Your stop", "98,000.0", "for the whole position, planned 94,950.0"],
+      ["Your liquidation", "91,420.0"],
+      ["At risk", "$212.20", "if the stop is hit, planned $99.82"]
+    ],
+    "spot": [
+      ["≈ Plan entry", "≈ 96,912.35about 96,912.35"],
+      ["≈ Plan entry zone", "≈ 95,882.35–97,572.35about 95,882.35–97,572.35"],
+      ["≈ Plan stop", "≈ 94,882.35about 94,882.35"],
+      ["≈ Invalid below", "≈ 95,052.35about 95,052.35"],
+      ["≈ Plan target 1", "≈ 101,132.35–101,832.35about 101,132.35–101,832.35"],
+      ["≈ Plan target 2", "≈ 104,532.35–105,332.35about 104,532.35–105,332.35"],
+      ["≈ Plan target 3", "≈ 109,832.35–110,732.35about 109,832.35–110,732.35"],
+      ["Price difference, perpetual minus spot", "+67.65 USDT at 12:59"]
+    ]
+  },
+  "cross margin": {
+    "plan": [
+      ["Plan entry, limit order", "96,980.0", "zone 95,950.0 to 97,640.0"],
+      ["Plan stop", "94,950.0", "2.09% below the entry"],
+      ["Plan target 1", "101,200.0", "4.35% above the entry, zone 101,200.0 to 101,900.0"],
+      ["Plan reward to risk", "2.03 to 1", "to target 1, after fees and slippage"],
+      ["Planned risk", "$99.82", "1.00% of your $10,000.00"],
+      ["Plan size", "0.047 BTC", "worth $4,558.06"],
+      [
+        "Plan liquidation",
+        "≈ 65,138.6about 65,138.6",
+        "32.83% below the entry, 15.7 times as far as the stop. An estimate that does not hold for your account: cross margin"
+      ],
+      ["Plan leverage", "3×", "$1,519.35 margin of $2,000.00 budget, figured for isolated margin"]
+    ],
+    "position": [
+      ["Your entry", "101,250.0", "planned 96,980.0"],
+      ["Your size", "0.12 BTC", "planned 0.047 BTC"],
+      ["Your stop", "No fixed stop", "planned 94,950.0"],
+      ["Your liquidation", "≈ 91,420.0about 91,420.0", "an estimate"],
+      ["At risk", "No fixed limit", "because there is no fixed stop and auto-add margin is on"]
+    ],
+    "spot": [
+      ["≈ Plan entry", "≈ 96,912.35about 96,912.35"],
+      ["≈ Plan entry zone", "≈ 95,882.35–97,572.35about 95,882.35–97,572.35"],
+      ["≈ Plan stop", "≈ 94,882.35about 94,882.35"],
+      ["≈ Invalid below", "≈ 95,052.35about 95,052.35"],
+      ["≈ Plan target 1", "≈ 101,132.35–101,832.35about 101,132.35–101,832.35"],
+      ["≈ Plan target 2", "≈ 104,532.35–105,332.35about 104,532.35–105,332.35"],
+      ["≈ Plan target 3", "≈ 109,832.35–110,732.35about 109,832.35–110,732.35"],
+      ["Price difference, perpetual minus spot", "+67.65 USDT at 12:59"]
+    ]
+  },
+  "portfolio margin": {
+    "plan": [
+      ["Entry, limit order", "96,980.0", "zone 95,950.0 to 97,640.0"],
+      ["Stop", "94,950.0", "2.09% below the entry"],
+      ["Target 1", "101,200.0", "4.35% above the entry, zone 101,200.0 to 101,900.0"],
+      ["Reward to risk", "2.03 to 1", "to target 1, after fees and slippage"],
+      ["Planned risk", "$99.82", "1.00% of your $10,000.00"],
+      ["Size", "0.047 BTC", "worth $4,558.06"],
+      [
+        "Liquidation",
+        "≈ 65,138.6about 65,138.6",
+        "32.83% below the entry, 15.7 times as far as the stop. An estimate that does not hold for your account: portfolio margin"
+      ],
+      ["Leverage", "3×", "$1,519.35 margin of $2,000.00 budget, figured for isolated margin"]
+    ],
+    "position": null,
+    "spot": [
+      ["≈ Plan entry", "≈ 96,912.35about 96,912.35"],
+      ["≈ Entry zone", "≈ 95,882.35–97,572.35about 95,882.35–97,572.35"],
+      ["≈ Plan stop", "≈ 94,882.35about 94,882.35"],
+      ["≈ Invalid below", "≈ 95,052.35about 95,052.35"],
+      ["≈ Plan target 1", "≈ 101,132.35–101,832.35about 101,132.35–101,832.35"],
+      ["≈ Plan target 2", "≈ 104,532.35–105,332.35about 104,532.35–105,332.35"],
+      ["≈ Plan target 3", "≈ 109,832.35–110,732.35about 109,832.35–110,732.35"],
+      ["Price difference, perpetual minus spot", "+67.65 USDT at 12:59"]
+    ]
+  }
+}
