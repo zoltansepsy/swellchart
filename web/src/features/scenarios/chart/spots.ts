@@ -5,6 +5,14 @@ import type { LiveEnd, ScenarioDrawing } from '@/features/scenarios/chart/drawin
 const GAP = 6
 /** How far left of a point its name goes to pass a wave number that stands on it. */
 const PAST_PILL = 22
+/** Places farther from a point, each with a leader to it: rows off it, and pixels left of it. */
+const FURTHER = [
+  [3, 0],
+  [3, 60],
+  [5, 0],
+  [5, 60],
+  [7, 60],
+] as const
 
 export interface Where {
   /** Pane coordinates; null off the pane, where nothing is named. */
@@ -86,6 +94,11 @@ export function countSpots(d: ScenarioDrawing, where: Where): SpotLabel[] {
           { x: to.x - PAST_PILL - w, y: to.y - h / 2 },
           { x: to.x - PAST_PILL - w, y: to.y - GAP - h - h / 2 },
           { x: to.x - PAST_PILL - w, y: to.y + h },
+          // Candles and price labels crowd the newest end: rows further off, then further left.
+          ...FURTHER.flatMap(([rows, left]) => [
+            { x: to.x - w / 2 - left, y: to.y - h / 2 - rows * h },
+            { x: to.x - w / 2 - left, y: to.y - h / 2 + rows * h },
+          ]),
         ]
       },
       leader: () => point(last),

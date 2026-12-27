@@ -75,6 +75,16 @@ describe('counts that end at the newest candle', () => {
     expect([...shared].sort()).toEqual([...ends].sort())
   })
 
+  it('has places well off the point for the shared label, where the near ones are crowded', () => {
+    const at = { x: 500, y: 300 }
+    const count = countSpots(drawing, { at: () => at, end: () => undefined }).find(
+      (s) => s.look === 'outline',
+    )!
+    const places = count.places(70, 16)
+    expect(places.some((p) => p.y + 16 < at.y - 32)).toBe(true)
+    expect(places.some((p) => p.y > at.y + 32)).toBe(true)
+  })
+
   it('names the waves of a quiet side chart, which also says what it leaves out', async () => {
     const { wave, lost, more } = await named(true)
     expect(lost).not.toContain(wave)
