@@ -178,12 +178,10 @@ function Bench({
   history,
   older,
   withCounts,
-  withLabels,
 }: {
   history: readonly Bar[]
   older: readonly Bar[]
   withCounts: boolean
-  withLabels: boolean
 }) {
   const { controller, chart } = useChart()
   const [result, setResult] = useState<BenchResult | null>(null)
@@ -283,7 +281,7 @@ function Bench({
       const planMarks = withCounts
         ? { updateAllViews: markStats('plan:updateAllViews'), draw: markStats('plan:draw') }
         : null
-      const labelMarks = withLabels
+      const labelMarks = withCounts
         ? { updateAllViews: markStats('labels:updateAllViews'), draw: markStats('labels:draw') }
         : null
       const panZoomedOut = stats(
@@ -393,7 +391,7 @@ function Bench({
     return () => {
       delete window.__chartBench
     }
-  }, [controller, chart, history, older, withCounts, withLabels])
+  }, [controller, chart, history, older, withCounts])
 
   return (
     <div className="absolute right-20 bottom-12 z-10 flex max-w-xs flex-col gap-2 rounded-md bg-chart-background/90 p-2 text-xs">
@@ -519,7 +517,7 @@ const layerOf = () => (new URLSearchParams(window.location.search).get('layer') 
 
 function FiftyThousand({ overlays = true }: { overlays?: boolean }) {
   const layer = overlays ? layerOf() : 'none'
-  // Not part of 'all': no layer of the app uses the label layer yet.
+  // 60 made-up labels, to see the label layout alone; in 'all' the layers ask for their own.
   const labels = layer === 'labels'
   const has = (one: Layer) => layer === one || layer === 'all'
   const panes = useUi((s) => s.panes)
@@ -581,12 +579,7 @@ function FiftyThousand({ overlays = true }: { overlays?: boolean }) {
         overlays={
           <>
             {has('positions') && <PositionLayer instrument={instruments[0]!} />}
-            <Bench
-              history={data.history}
-              older={data.older}
-              withCounts={overlays}
-              withLabels={labels}
-            />
+            <Bench history={data.history} older={data.older} withCounts={overlays} />
             {labels && <PerfLabels bars={data.history} />}
             {has('counts') && (
               <ScenarioLayer shown={scenarios} highlighted={scenarios[0] ?? null} />

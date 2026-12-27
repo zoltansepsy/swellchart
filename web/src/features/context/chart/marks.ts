@@ -30,7 +30,21 @@ export interface Where {
 
 /** A name under each line, and the note that takes their place when the lines would crowd. */
 export function releaseSpots(marks: readonly ReleaseMark[], where: Where): SpotLabel[] {
-  const inView = () => placeMarks(marks, where.x, where.size().width)
+  // Which lines have room, once for each view: every name asks, several times in a layout. The
+  // first and last release tell a view from another, and reading them costs two lookups.
+  let key = ''
+  let placed: ReturnType<typeof placeMarks> = null
+  const inView = () => {
+    const { width } = where.size()
+    const first = marks[0] ? where.x(marks[0].time) : null
+    const last = marks.length ? where.x(marks.at(-1)!.time) : null
+    const now = `${width} ${first} ${last}`
+    if (now !== key) {
+      key = now
+      placed = placeMarks(marks, where.x, width)
+    }
+    return placed
+  }
   const row = (h: number) => where.size().height - ABOVE_STRIP - h
   const spots: SpotLabel[] = marks.map((mark) => ({
     id: releaseId(mark),

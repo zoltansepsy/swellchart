@@ -454,14 +454,20 @@ export class LabelLayer implements ISeriesPrimitive {
     const half = Math.max(0.5, spacing * 0.4)
     const first = Math.max(0, Math.ceil((box.x - half - zero) / spacing))
     const last = Math.min(newest, Math.floor((box.x + box.w + half - zero) / spacing))
+    // The box's edges as prices, once: asking the scale for every candle under it took most of a
+    // layout when zoomed far out. A candle drawn is at least 1 px high.
     const { series } = this.host
+    const high = series.coordinateToPrice(box.y)
+    const low = series.coordinateToPrice(box.y + box.h)
+    const under = series.coordinateToPrice(box.y - 1)
+    if (high === null || low === null || under === null) return false
+    const pixel = under - high
     for (let i = first; i <= last; i++) {
       const bar = this.host.bar(i)
       if (!bar) continue
-      const top = series.priceToCoordinate(bodyOnly ? Math.max(bar.open, bar.close) : bar.high)
-      const bottom = series.priceToCoordinate(bodyOnly ? Math.min(bar.open, bar.close) : bar.low)
-      if (top === null || bottom === null) continue
-      if (top < box.y + box.h && Math.max(bottom, top + 1) > box.y) return true
+      const top = bodyOnly ? Math.max(bar.open, bar.close) : bar.high
+      const bottom = bodyOnly ? Math.min(bar.open, bar.close) : bar.low
+      if (top > low && Math.min(bottom, top - pixel) < high) return true
     }
     return false
   }
