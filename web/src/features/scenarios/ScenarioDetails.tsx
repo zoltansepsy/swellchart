@@ -249,6 +249,27 @@ export function ScenarioDetails({ id }: { id: string }) {
         >
           <ScoreBreakdown score={s.score} breakdown={s.score_breakdown} />
         </Fold>
+        <Fold
+          id="count-waves"
+          title="Each wave"
+          pro="closed"
+          summary={`${s.waves.length} ${s.waves.length === 1 ? 'wave' : 'waves'}`}
+        >
+          <ul aria-label="Waves" className="flex flex-col gap-1 text-sm">
+            {s.waves.map((w, i) => (
+              <li key={i}>
+                <WaveText text={`wave ${w.label}`} degree={s.degree} capital />
+                {w.confirmed !== false
+                  ? ' ended'
+                  : over
+                    ? ' not finished when the count ended'
+                    : ' in progress'}
+                {w.confirmed !== false && w.end.price != null && ` at ${p(w.end.price)}`}
+                {w.confirmed !== false && w.end.ts && `, ${formatClock(w.end.ts)}`}
+              </li>
+            ))}
+          </ul>
+        </Fold>
         <ScenarioTreeSection detail={data} current={current} />
         <ScenarioHistory detail={data} loading={query.isPlaceholderData} decimals={decimals} />
       </div>

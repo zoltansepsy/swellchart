@@ -19,6 +19,7 @@ import {
   GAP,
   LOST,
   byName,
+  columnBlocks,
   columnWidth,
   createColumn,
   layoutColumn,
@@ -30,7 +31,6 @@ import {
   type LevelRow,
   type Measure,
   type PlacedSpot,
-  type Segment,
 } from './layout'
 import type { Box, LevelKind, LevelLabel, LevelLine, SpotLabel } from './types'
 import type { Tone } from '@/features/chart/overlays/types'
@@ -125,6 +125,7 @@ export class LabelLayer implements ISeriesPrimitive {
   private readonly spotSets = new Map<string, readonly SpotLabel[]>()
   private readonly reservedSets = new Map<string, readonly Box[]>()
   private readonly listeners = new Set<() => void>()
+  private readonly roomListeners = new Set<() => void>()
   private readonly widths = new Map<string, number>()
   private context: CanvasRenderingContext2D | null = null
 
@@ -146,6 +147,8 @@ export class LabelLayer implements ISeriesPrimitive {
   private readonly held = new Map<string, number>()
   private spots: SpotLabel[] = []
   private placedSpots: PlacedSpot[] = []
+  /** Column labels, by slot, that gave their place to a name that must be read. */
+  private pushed: ReadonlySet<number> = new Set()
   private lost: readonly Label[] = NONE
   /** Where the "+N more labels" button was when the listeners last heard. */
   private toldAt: number | null = null
@@ -306,10 +309,17 @@ export class LabelLayer implements ISeriesPrimitive {
     })
   }
 
+  /** Hears every change of `room`. */
+  onRoom(listener: () => void): () => void {
+    this.roomListeners.add(listener)
+    return () => void this.roomListeners.delete(listener)
+  }
+
   /** The chart is going away: nothing may be touched any more. */
   dispose() {
     this.disposed = true
     this.listeners.clear()
+    this.roomListeners.clear()
   }
 
   // ---- layout -----------------------------------------------------------------------------------
@@ -419,19 +429,18 @@ export class LabelLayer implements ISeriesPrimitive {
       for (let i = 0; i < this.rows.length; i++)
         if (column.into[i] === LOST) lost.push(...this.rows[i]!.members)
     }
-    if (this.spots.length === 0) this.placedSpots = []
-    else {
-      const taken: Box[] = [...this.reserved]
+    if (this.spots.length === 0) {
+      this.placedSpots = []
+      this.pushed = new Set()
+    } else {
+      const blocks = this.quiet
+        ? { taken: [], leaders: [], yielding: [] }
+        : columnBlocks(this.rows, column, width)
+      const taken: Box[] = [...this.reserved, ...blocks.taken]
       if (this.logo) taken.push(this.logo)
-      const leaders: Segment[] = []
       const newest = this.host.newest()
       const x = newest === null ? null : this.x(newest)
-      for (let i = 0; i < column.length && !this.quiet; i++) {
-        const slot = column.slots[i]!
-        taken.push(slot)
-        const path = leaderPath(slot, width)
-        for (let p = 1; p < path.length; p++) leaders.push({ from: path[p - 1]!, to: path[p]! })
-      }
+      const { leaders, yielding } = blocks
       const spots = layoutSpots(this.spots, {
         width,
         height,
@@ -439,9 +448,12 @@ export class LabelLayer implements ISeriesPrimitive {
         taken,
         newest: x === null ? null : { x: x - CANDLE_COLUMN / 2, y: 0, w: CANDLE_COLUMN, h: height },
         leaders,
+        yielding,
         covers: this.covers,
       })
       this.placedSpots = spots.placed
+      this.pushed = new Set(spots.pushed.map((i) => yielding[i]!.slot))
+      for (const i of this.pushed) lost = [...(lost ?? []), ...this.slotMembers(i)]
       if (spots.lost.length > 0) lost = [...(lost ?? []), ...spots.lost]
     }
     this.report(lost ?? NONE)
@@ -566,6 +578,11 @@ export class LabelLayer implements ISeriesPrimitive {
       (format.type === 'custom' && format.formatter !== this.formatter) ||
       this.staleTicks()
     )
+  }
+
+  /** Pixels the price labels hold right of the newest candle; 0 without them. */
+  get room(): number {
+    return this.applied?.offset ?? 0
   }
 
   /** The time scale's right offset in bars while pixels hold it; null without labels. */
@@ -702,6 +719,7 @@ export class LabelLayer implements ISeriesPrimitive {
           },
         })
     }
+    if (moves) for (const listener of this.roomListeners) listener()
     // A scroll to the newest candle that is under way goes on to the new resting place.
     if (moves && going) this.goToNewest(true)
     else if (stays !== null) time.scrollToPosition(stays, false)
@@ -765,7 +783,8 @@ export class LabelLayer implements ISeriesPrimitive {
         const y = series.priceToCoordinate(level.price)
         if (y === null || y < 0 || y > this.paneHeight) continue
         const at = this.column.into[i]!
-        const end = at < 0 ? free : lineEnd(this.column.slots[at]!, this.paneWidth)
+        const end =
+          at < 0 || this.pushed.has(at) ? free : lineEnd(this.column.slots[at]!, this.paneWidth)
         const start = this.lineStart(level)
         if (start >= end) continue
         context.strokeStyle = this.tone(level.tone, level.kind === 'own' ? 1 : 0.75)
@@ -815,7 +834,7 @@ export class LabelLayer implements ISeriesPrimitive {
 
       for (let i = 0; i < names; i++) {
         const slot = column.slots[i]!
-        if (!slot.leader) continue
+        if (!slot.leader || this.pushed.has(i)) continue
         const path = leaderPath(slot, width)
         context.strokeStyle = this.tone(this.rows[slot.row]!.members[0]!.tone, 0.9)
         context.lineWidth = 1
@@ -837,6 +856,7 @@ export class LabelLayer implements ISeriesPrimitive {
       // Plain rectangles: a new rounded path for every box costs more than all else here. Only
       // the wave pills are paths.
       for (let i = 0; i < names; i++) {
+        if (this.pushed.has(i)) continue
         const slot = column.slots[i]!
         const { kind, tone } = this.rows[slot.row]!.members[0]!
         const own = kind === 'own'
@@ -940,7 +960,7 @@ export class LabelLayer implements ISeriesPrimitive {
     }
     for (let i = 0; i < this.column.length && !this.quiet; i++) {
       const slot = this.column.slots[i]!
-      consider(distance(slot), () => this.slotMembers(i))
+      if (!this.pushed.has(i)) consider(distance(slot), () => this.slotMembers(i))
     }
     for (const spot of this.placedSpots) consider(distance(spot), () => spot.members)
     return found === null ? null : hitOf(found, 'top', best)

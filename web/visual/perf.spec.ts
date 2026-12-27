@@ -21,12 +21,15 @@ interface Bench {
     planMarks: { updateAllViews: unknown; draw: unknown } | null
   }>
 }
+interface WholeViewBench {
+  wholeView(seconds: number): Promise<{ bars: number; visible: number; pan: Frames }>
+}
 interface ProfileBench {
   setUp(panes: 'default' | 'all'): Promise<void>
   pan(seconds: number): Promise<number>
   watch(seconds: number): Promise<number>
 }
-type BenchWindow = { __chartBench?: Bench & { profile: ProfileBench } }
+type BenchWindow = { __chartBench?: Bench & WholeViewBench & { profile: ProfileBench } }
 
 /**
  * Chart performance with 50,000 bars (run with `pnpm perf:chart`; it takes about 40 s). Skipped
@@ -76,6 +79,21 @@ for (const story of STORIES)
         .soft(result.pan.p95Ms, `${story.label}, ${panes} panes: p95 frame`)
         .toBeLessThanOrEqual(MAX_P95_MS)
     }
+  })
+
+// "Show the whole count": all of 5,000 bars in view, panned.
+for (const story of STORIES)
+  test(`pan with 5,000 bars in view ${story.label}`, async ({ page }) => {
+    await page.setViewportSize(VIEWPORTS.desktop)
+    await openStory(page, story.id, { fakeClock: false })
+    await page.locator('[data-chart-ready="true"]').waitFor({ timeout: 60_000 })
+    await page.waitForFunction(() => (window as unknown as BenchWindow).__chartBench !== undefined)
+    const result = await page.evaluate(() =>
+      (window as unknown as BenchWindow).__chartBench!.wholeView(4),
+    )
+    console.log(`CHART_PERF whole view ${story.label} ${JSON.stringify(result)}`)
+    expect(result.visible).toBeGreaterThanOrEqual(5000)
+    expect(result.pan.p95Ms).toBeLessThanOrEqual(MAX_P95_MS)
   })
 
 /**

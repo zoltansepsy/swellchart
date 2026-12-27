@@ -29,6 +29,8 @@ import { RoadMapLayer } from '@/features/roadmap/chart/RoadMapLayer'
 import { ScenarioLayer } from '@/features/scenarios/chart/ScenarioLayer'
 import { ScenarioPicker } from '@/features/scenarios/chart/ScenarioPicker'
 import { useChartScenarios } from '@/features/scenarios/chart/useChartScenarios'
+import { WholeCountLayer } from '@/features/scenarios/chart/WholeCountLayer'
+import { useWholeCount } from '@/features/scenarios/chart/wholeCount'
 import { TrendStripLayer } from '@/features/trend/chart/TrendStripLayer'
 import { ChartTrendBadge } from '@/features/trend/TrendBadge'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
@@ -66,7 +68,10 @@ export function ChartScreen() {
   const timeframe = useUi((s) => s.timeframe)
   const panes = useUi((s) => s.panes)
   const showScenarios = useUi((s) => s.showScenarios)
-  const logScale = useUi((s) => s.logScale)
+  const userLogScale = useUi((s) => s.logScale)
+  // A long count may turn the log scale on for its own view.
+  const countLogScale = useWholeCount((s) => s.logScale)
+  const logScale = userLogScale || countLogScale
   const showRoadMap = useUi((s) => s.showRoadMap)
   const showTrendFilter = useUi((s) => s.showTrendFilter)
   const showReleases = useUi((s) => s.showReleases)
@@ -193,6 +198,12 @@ export function ChartScreen() {
               total={scenarios.all.length}
             />
           )}
+          <WholeCountLayer
+            counts={showScenarios ? scenarios : null}
+            olderFailed={candles.olderError !== null && !candles.loadingOlder}
+            hasOlder={candles.hasOlder}
+            loadingOlder={candles.loadingOlder}
+          />
           <ChartMarketOverlays instrument={instrument} timeframe={timeframe} />
           <PositionLayer instrument={instrument} />
           <PlanLayer instrument={instrument} />

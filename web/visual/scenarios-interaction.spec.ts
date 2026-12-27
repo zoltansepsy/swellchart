@@ -54,7 +54,7 @@ for (const story of ['chart-scenarios--default', 'chart-scenarios--candidate-hig
       locator.evaluate((el) => el.getBoundingClientRect().right)
     const legend = await right(page.getByTestId('chart-legend'))
     const group = await right(page.getByRole('radiogroup', { name: 'Wave counts' }))
-    const info = await right(page.getByRole('button', { name: 'About the bars' }))
+    const info = await right(page.getByRole('button', { name: 'About the bars, and Whole count' }))
     console.log(
       `PHONE_LAYOUT ${story} axisLeft=${axisLeft} legend=${legend} chips=${group} info=${info}`,
     )
