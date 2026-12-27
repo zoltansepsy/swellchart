@@ -3,6 +3,19 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27 · Messages about sudden moves (#140)
+
+- **Off until a member switches it on,** and it does not ask that they follow a market: the move is Bitcoin's.
+- **Few, because moves come in bunches:** one an hour, since the moves of a wild hour are one story, with one more for a
+  move at least twice as large as the last one told; five a UTC day, the fifth saying so. Fixed, not settings, until
+  somebody needs another number.
+- **Late is worse than nothing:** nothing in quiet hours or for a move 10 minutes old, and none of it is kept for later.
+- **Only what left or waits counts** towards the limits: a message that failed or was dropped does not use one up.
+- **The member's own time zone,** like every other message.
+- **Tree News in the topic alerts is a switch of its own** (`news_tree`), off: posts are fast and anyone may be wrong.
+  The same words choose the topics and the same hourly limit holds. A post is named as somebody's: `Post by @handle`.
+- **Nothing in a headline becomes a link or a mention,** in the move and the news messages alike.
+
 ## 2026-12-27 · Show on chart shows the whole count (#132)
 
 - **Why:** counts begin hundreds to thousands of bars back, so the chart's usual view showed only the tail of the

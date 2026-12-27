@@ -387,7 +387,7 @@ The worker reads them weekly. Only when a site refuses it, or the app says the c
 ## Tree News
 
 Pushed headlines and posts (#140), an eighth news source: context, never a signal. Members see none of it until the news
-list offers it.
+list offers it, but for the headlines beside a sudden move and, for a member who switched them on, in messages.
 
 - **Before switching on:** the owner has seen the account list (`backend/src/swellchart/news/tree/accounts.py`).
   `swellchart-data news tree-check --minutes 10` says what arrives: field names, counts, accounts, delays and pings, never

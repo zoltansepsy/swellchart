@@ -9,6 +9,14 @@ import { likelihoodHint } from './likelihoodHint'
 /** When the likelihood limits are looked at again (docs/decisions.md). */
 const REVISIT_LIMIT = 'Revisit once 30 plans have closed on both sides'
 
+const NEWS_TOPICS = [
+  'alerts.news_hack_outage',
+  'alerts.news_etf',
+  'alerts.news_regulation',
+  'alerts.news_macro',
+  'alerts.news_exchange',
+] as const
+
 export const RISK_PAGE: FormPage = {
   id: 'risk',
   label: 'Risk and sizing',
@@ -321,6 +329,19 @@ export const ALERTS_PAGE: FormPage = {
       ],
     },
     {
+      title: 'Sudden moves',
+      description:
+        'At most one message an hour (a move twice as large may break this once) and five a day (UTC). None in quiet hours. Context, not a signal.',
+      fields: [
+        {
+          path: 'alerts.price_move',
+          label: 'Sudden moves of Bitcoin',
+          help: 'A move of at least 1.2% in 5 minutes or 2% in 15, far more than usual for the hour, with the headlines published around it. Sent also if you follow no market.',
+          kind: 'toggle',
+        },
+      ],
+    },
+    {
       title: 'News',
       description: 'Headlines as they arrive. None in quiet hours. Context, not a signal.',
       fields: [
@@ -350,19 +371,19 @@ export const ALERTS_PAGE: FormPage = {
           kind: 'toggle',
         },
         {
+          path: 'alerts.news_tree',
+          label: 'Use fast news (Tree) in news alerts',
+          help: 'Also headlines from Tree News on the topics switched on above. They arrive within seconds; a post may be wrong.',
+          kind: 'toggle',
+          enabledWhen: (get) => NEWS_TOPICS.some((path) => get(path) === true),
+        },
+        {
           path: 'alerts.news_per_hour',
           label: 'At most per hour',
           kind: 'integer',
           ge: 1,
           le: 20,
-          enabledWhen: (get) =>
-            [
-              'alerts.news_hack_outage',
-              'alerts.news_etf',
-              'alerts.news_regulation',
-              'alerts.news_macro',
-              'alerts.news_exchange',
-            ].some((path) => get(path) === true),
+          enabledWhen: (get) => NEWS_TOPICS.some((path) => get(path) === true),
         },
       ],
     },
