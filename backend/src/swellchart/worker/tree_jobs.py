@@ -1,0 +1,92 @@
+"""The worker's side of Tree News (#140): the connection, only with TREE_NEWS_ENABLED, and the
+nightly deletion of held back items, which runs also when the connection is switched off."""
+
+from __future__ import annotations
+
+import logging
+import threading
+from collections.abc import Callable
+from datetime import datetime, timedelta
+
+from apscheduler.schedulers.base import BaseScheduler
+from psycopg import Error as DatabaseError
+
+from swellchart import db
+from swellchart.data.backfill import utcnow
+from swellchart.domain import NewsSource
+from swellchart.env import Env, WorkerSecrets
+from swellchart.news.store import NewsStore, PostgresNewsStore
+
+log = logging.getLogger("swellchart.worker")
+
+KEPT = timedelta(days=30)  # a held back item, after its last version arrived
+UNSEEN = timedelta(days=60)  # a listed account without a post for this long is noted
+_ITEMS = 500  # items per transaction
+
+
+def prune(store: NewsStore, now: datetime) -> int:
+    """The number of items deleted, a batch at a time."""
+    total = 0
+    while True:
+        found = store.prune_held_back(now - KEPT, limit=_ITEMS)
+        total += found
+        if found < _ITEMS:
+            return total
+
+
+def note_unseen_accounts(store: NewsStore, now: datetime) -> None:
+    """Handles change. Only once enough was collected to tell."""
+    since = store.collecting_since([NewsSource.TREE])
+    if since is None or now - since < UNSEEN:
+        return
+    from swellchart.news.tree.accounts import ACCOUNTS
+
+    seen = {a.lower() for a in store.authors(now - UNSEEN)}
+    if unseen := [a.handle for a in ACCOUNTS if a.handle.lower() not in seen]:
+        log.info("tree: no post stored for %d days of: %s", UNSEEN.days, ", ".join(unseen))
+
+
+def add_tree_jobs(
+    scheduler: BaseScheduler,
+    env: Env,
+    *,
+    store: NewsStore | None = None,
+    clock: Callable[[], datetime] = utcnow,
+) -> tuple[threading.Event, list[threading.Thread]] | None:
+    """The stop event and threads of the connection; None when it is off or did not start."""
+    used = store or PostgresNewsStore()
+
+    def nightly() -> None:
+        try:
+            if count := prune(used, clock()):
+                log.info("tree: %d held back items deleted", count)
+            if env.tree_news_enabled:
+                note_unseen_accounts(used, clock())
+        except DatabaseError as exc:  # before the migration
+            log.error("tree prune job failed: %s", db.why(exc))
+        except Exception:
+            log.exception("tree prune job failed")
+
+    scheduler.add_job(
+        nightly,
+        "cron",
+        hour=3,
+        minute=40,
+        second=20,
+        id="tree_prune",
+        name="tree_prune",
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=3600,
+    )
+    if not env.tree_news_enabled:
+        return None
+    try:
+        from swellchart.news.tree import intake
+
+        secret = WorkerSecrets().tree_news_api_key
+        key = None if secret is None else secret.get_secret_value().strip() or None
+        return intake.start(used, key=key)
+    except Exception as error:  # the rest of the worker runs without it
+        log.error("tree: not started: %s", type(error).__name__)
+        return None

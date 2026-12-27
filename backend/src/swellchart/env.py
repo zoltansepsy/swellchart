@@ -7,7 +7,7 @@ Settings users change in the app are not here: they live in the `analysis_settin
 
 from functools import lru_cache
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -51,6 +51,9 @@ class Env(BaseSettings):
     # API only: the worker's static outbound addresses (a JSON list), for members' IP binding.
     worker_outbound_ips: list[str] = Field(default_factory=list)
 
+    # The one switch of the Tree News connection (`swellchart.news.tree`). The worker only.
+    tree_news_enabled: bool = False
+
     # Dead-man's-switch URL the worker pings every minute (for example Healthchecks.io).
     healthcheck_ping_url: str | None = None
 
@@ -67,6 +70,11 @@ class Env(BaseSettings):
     backtest_workers: int = Field(default=4, ge=1, le=32)
     backtest_chunk_max_rss_mb: int = Field(default=1536, ge=256)
 
+    @field_validator("tree_news_enabled", mode="before")
+    @classmethod
+    def _empty_is_off(cls, value: object) -> object:
+        return False if value == "" else value
+
     @property
     def jwt_issuer(self) -> str | None:
         if self.supabase_jwt_issuer:
@@ -81,6 +89,9 @@ class WorkerSecrets(BaseSettings):
 
     # Opens members' Bybit keys. Unset or empty: account sync is off.
     bybit_key_seal_private_key: SecretStr | None = None
+
+    # Tree News's free key, sent as `login <key>`. Unset or empty: no login is sent.
+    tree_news_api_key: SecretStr | None = None
 
 
 class RelaySecrets(BaseSettings):
