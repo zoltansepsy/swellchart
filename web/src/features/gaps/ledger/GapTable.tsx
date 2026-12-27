@@ -132,7 +132,8 @@ export function GapTable({
                 aria-sort={ariaSort(sort, c.id)}
                 className={cn(
                   'align-bottom whitespace-normal',
-                  narrow ? 'px-1' : 'px-1.5',
+                  // Room at the end for the touch area of the last column's "?".
+                  narrow ? 'px-1 last:pr-4' : 'px-1.5',
                   c.numeric && 'text-right',
                 )}
               >
