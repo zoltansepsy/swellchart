@@ -6,10 +6,18 @@ import type { PhoneSlots } from '@/features/chart/bar/rows'
 import { ChartCell } from '@/features/mtf/ChartCell'
 import { ReplayBar } from '@/features/mtf/replay/ReplayBar'
 import { useMainScenarioOrder, useMtfModel } from '@/features/mtf/useMtfModel'
-import { replayLabel } from '@/features/mtf/replay/text'
+import { countsText, replayLabel } from '@/features/mtf/replay/text'
+import type { CellCounts } from '@/features/mtf/summary'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import type { Timeframe } from '@/lib/contract'
 import type { Instrument } from '@/lib/market'
 import { useUi } from '@/stores/ui'
+
+/** "Counts as of …" when the counts are older than the replay time, as a grid cell says it. */
+function countsNote(counts: CellCounts | null, time: number, tf: Timeframe): string | null {
+  const at = counts?.asOf ? Date.parse(counts.asOf) / 1000 : null
+  return at !== null && at < time ? countsText(at, tf) : null
+}
 
 /** Replay outside the grid: the main timeframe's chart cut at the replay time, and the bar. */
 export function ReplaySingleChart({ instrument }: { instrument: Instrument }) {
@@ -37,10 +45,15 @@ export function ReplaySingleChart({ instrument }: { instrument: Instrument }) {
               slots={slots}
               instrument={instrument}
               replay={replayLabel(model.time, model.stepTf)}
+              replayCounts={{
+                total: counts?.total ?? 0,
+                analysed: counts !== null,
+                note: countsNote(counts, model.time, model.main),
+              }}
               scenarios={{
-                status: counts ? 'success' : 'pending',
+                status: model.status,
                 error: null,
-                retry: () => {},
+                retry: model.retry,
                 all: counts?.shown ? [...counts.shown] : [],
                 top: counts ? counts.shown.slice(0, 5) : [],
                 shown: counts ? [...counts.shown] : [],

@@ -9,7 +9,7 @@ import type { ChartScenarios } from '@/features/scenarios/chart/useChartScenario
 import { likelihoodText } from '@/features/scenarios/format'
 import { RankBadge } from '@/features/scenarios/RankBadge'
 import { useWaveSupport } from '@/features/scenarios/waveSupport'
-import type { Scenario, Timeframe } from '@/lib/contract'
+import type { Scenario } from '@/lib/contract'
 import { cn } from '@/lib/utils'
 import { useUi } from '@/stores/ui'
 
@@ -76,7 +76,7 @@ function Chips({ scenarios }: { scenarios: ChartScenarios }) {
 export function PhonePeek({
   scenarios,
   enabled,
-  timeframe,
+  empty,
   instrument,
   levels,
   onShowCounts,
@@ -86,7 +86,8 @@ export function PhonePeek({
   scenarios: ChartScenarios
   /** The wave counts layer. */
   enabled: boolean
-  timeframe: Timeframe
+  /** What stands in place of the chips without any count. */
+  empty: string
   instrument: string
   levels: PhoneLevels | null
   onShowCounts: () => void
@@ -136,13 +137,16 @@ export function PhonePeek({
       </Button>,
     )
   if (scenarios.status === 'pending') return row('Loading wave counts…')
-  if (scenarios.top.length === 0) return row(`No wave counts on ${timeframe} yet`)
+  if (scenarios.top.length === 0) return row(empty)
   return (
     <>
       {levels && <Levels levels={levels} onOpen={onCount} />}
-      <div data-testid="phone-peek" className="flex items-end gap-2 border-t px-3 py-1">
+      <div
+        data-testid="phone-peek"
+        className="flex flex-wrap items-end justify-end gap-x-2 border-t px-3 py-1"
+      >
         {/* A name for the chips' numbers. */}
-        <dl className="min-w-0 flex-1">
+        <dl className="min-w-[13.5rem] flex-1">
           <dt className="text-xs text-muted-foreground">Wave counts, share of the ranking</dt>
           <dd>
             <Chips scenarios={scenarios} />

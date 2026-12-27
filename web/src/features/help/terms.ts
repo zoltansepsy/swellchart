@@ -142,8 +142,16 @@ export const TERMS = {
 
 /** A candle length in words: "On 1 day candles". */
 /** What the change of the newest candle is over, beside the phone's price. */
-export const changeWords = (timeframe: string) =>
-  timeframe === '1d' ? 'today' : timeframe === '1w' ? 'this week' : 'this candle'
+export const changeWords = (timeframe: string, replay = false) =>
+  timeframe === '1d'
+    ? replay
+      ? 'that day'
+      : 'today'
+    : timeframe === '1w'
+      ? replay
+        ? 'that week'
+        : 'this week'
+      : 'this candle'
 
 export const CANDLE_LENGTHS = {
   '15m': '15 minute',

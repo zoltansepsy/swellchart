@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react'
 import { FactsSkeleton } from '@/features/chart/bar/PhoneFacts'
 import { PHONE_ROWS, type PhoneRow, type PhoneSlots } from '@/features/chart/bar/rows'
 import { TimeframeSwiper } from '@/features/mtf/TimeframeSwiper'
+import { cn } from '@/lib/utils'
 
 export function PhoneLayout({
   instrument,
@@ -38,9 +39,12 @@ export function PhoneLayout({
       </div>
     )
   return (
-    <div className="flex size-full flex-col">
+    // Large text: the rows grow, the chart keeps its height and the screen scrolls.
+    <div className="flex size-full flex-col overflow-y-auto">
       {landscape ? row('line') : PHONE_ROWS.above.map(row)}
-      <div className="relative min-h-0 flex-1">{chart(slots)}</div>
+      <div className={cn('relative flex-1', landscape ? 'min-h-0' : 'min-h-[220px]')}>
+        {chart(slots)}
+      </div>
       {!landscape && PHONE_ROWS.below.map(row)}
       {footer}
     </div>

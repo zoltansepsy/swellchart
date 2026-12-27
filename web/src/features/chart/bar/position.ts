@@ -1,38 +1,51 @@
 /** What the member stands to lose, in the words of the phone's position row. Pure. */
-import { closedBy, groupExits, result } from '@/features/account/chart/drawing'
+import { groupExits } from '@/features/account/chart/drawing'
 import type { ChartPosition } from '@/features/account/queries'
+import { riskValue } from '@/features/plans/positionRisk'
 import type { MarginMode } from '@/lib/account'
 import { formatPrice } from '@/lib/format'
+import type { PositionRisk } from '@/lib/plans'
 
 export interface PositionFacts {
   atRisk: string
+  stopName: string
   stop: string
   noStop: boolean
   liquidation: string
 }
 
+/** The server's figure for a position, or why there is none yet. */
+export type Risk = PositionRisk | 'loading' | 'failed' | undefined
+
 export function positionFacts(
   p: ChartPosition,
+  risk: Risk,
   marginMode: MarginMode | null,
   decimals: number,
 ): PositionFacts {
   const price = (v: number) => formatPrice(v, decimals)
   const stops = groupExits(p, 'stop', decimals)
   const cross = marginMode === 'cross' || marginMode === 'portfolio'
-  // Without a stop that closes all of it there is no figure to give.
-  let atRisk = 'no fixed limit'
-  if (stops.length > 0 && p.stop_covers_all) {
-    const closed = closedBy(stops, p.qty)
-    const size = closed.reduce((sum, c) => sum + c.closes, 0)
-    const at = stops.reduce((sum, s, n) => sum + s.price * closed[n]!.closes, 0) / size
-    const made = result(p, size, at)
-    // A stop in profit puts nothing at risk; a loss is named without its sign.
-    atRisk = made === null ? '—' : made.startsWith('−') ? made.slice(1) : 'nothing'
-  }
+  const trailingOnly = stops.length === 0 && p.trailing
+  let atRisk =
+    risk === 'loading'
+      ? '…'
+      : risk === 'failed'
+        ? 'Not loaded'
+        : risk
+          ? riskValue(risk.risk_usd, risk.basis)
+          : 'Not known'
+  // "No fixed limit" beside a trailing stop reads as if there were nothing at all.
+  if (trailingOnly && atRisk === 'No fixed limit') atRisk = 'Trailing stop'
   const first = stops[0] ? price(stops[0].price) : null
   return {
     atRisk,
-    stop: first ? `${first}${p.stop_covers_all ? '' : ' (part)'}` : 'none',
+    stopName: stops.length > 1 ? `${stops.length} stops, first at` : 'Your stop',
+    stop: first
+      ? `${first}${p.stop_covers_all ? '' : ' (part)'}`
+      : trailingOnly
+        ? 'Trailing stop'
+        : 'none',
     noStop: stops.length === 0,
     liquidation: p.liq_price === null ? 'not given' : `${cross ? '≈ ' : ''}${price(p.liq_price)}`,
   }

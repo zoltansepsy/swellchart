@@ -118,6 +118,10 @@ export class ChartController {
   private phoneScale = false
   private readonly bottomRows = new Map<string, () => number>()
   private compactVolume = false
+  private folded = false
+  /** Levels a layer wants in the phone's view under the same rule as the own ones. */
+  private readonly phoneLevels = new Map<string, readonly number[]>()
+  private ownLevels: readonly (number | null)[] = []
   /** While compact: whether volume is shown, and the height it was fitted to. */
   private volumeShown = false
   private fittedRoom = -1
@@ -473,6 +477,7 @@ export class ChartController {
   setPhoneScale(wanted: readonly (number | null)[] | null) {
     if (this.destroyed) return
     this.phoneScale = wanted !== null
+    this.ownLevels = wanted ?? []
     // In the low panes of a phone the top number of a scale was cut in half.
     this.chart.applyOptions({ rightPriceScale: { entireTextOnly: this.phoneScale } })
     this.appliedTop = -1
@@ -485,7 +490,8 @@ export class ChartController {
               if (!found?.priceRange) return found
               const { minValue, maxValue } = found.priceRange
               const log = this.candles.priceScale().options().mode === PriceScaleMode.Logarithmic
-              const range = scaleRange({ min: minValue, max: maxValue }, wanted, [], log)
+              const levels = [...this.ownLevels, ...[...this.phoneLevels.values()].flat()]
+              const range = scaleRange({ min: minValue, max: maxValue }, levels, [], log)
               return {
                 priceRange: { minValue: range.min, maxValue: range.max },
                 margins: {
@@ -510,6 +516,24 @@ export class ChartController {
     else this.bottomRows.delete(owner)
     // Any option of the series makes the scale ask again.
     if (this.phoneScale) this.candles.applyOptions({})
+  }
+
+  /** A layer's levels for the phone's scale (a selected plan's). null: the layer is gone. */
+  setPhoneLevels(owner: string, prices: readonly number[] | null) {
+    if (this.destroyed) return
+    if (prices) this.phoneLevels.set(owner, prices)
+    else this.phoneLevels.delete(owner)
+    if (this.phoneScale) this.candles.applyOptions({})
+  }
+
+  /**
+   * A low phone screen with much to show under it: the RSI and MACD panes give their room to the
+   * candles, and their values stand in one line. Both stay computed and switched on.
+   */
+  setFoldedIndicators(on: boolean) {
+    if (this.destroyed || on === this.folded) return
+    this.folded = on
+    this.applyPaneVisibility()
   }
 
   /**
@@ -559,8 +583,8 @@ export class ChartController {
   private applyPaneVisibility() {
     const panes = this.chart.panes()
     panes[PANE.volume]?.setVisible(this.panes.volume)
-    panes[PANE.rsi]?.setVisible(this.panes.rsi)
-    panes[PANE.macd]?.setVisible(this.panes.macd)
+    panes[PANE.rsi]?.setVisible(this.panes.rsi && !this.folded)
+    panes[PANE.macd]?.setVisible(this.panes.macd && !this.folded)
     this.volumeShown = this.panes.volume
     this.fittedRoom = -1
   }

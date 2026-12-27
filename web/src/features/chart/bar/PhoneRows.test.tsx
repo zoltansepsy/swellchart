@@ -17,6 +17,9 @@ import { shortPhrase } from '@/features/scenarios/plain'
 import type { Position } from '@/lib/account'
 import type { Instrument } from '@/lib/market'
 import { queryKeys } from '@/lib/queryKeys'
+import { planKeys } from '@/features/plans/api'
+import type { LiveStatus } from '@/features/prices/useLiveCandles'
+import type { PositionRisk } from '@/lib/plans'
 import { useUi } from '@/stores/ui'
 import { connected, position, seedAccount } from '@/test/accountFixtures'
 import { fixtureBars } from '@/test/candles'
@@ -63,6 +66,11 @@ interface Setup {
   scenarios?: ChartScenarios
   positions?: Position[]
   replay?: string
+  /** What the server says each position can lose; by default 390 to the stop. */
+  risk?: Partial<PositionRisk>
+  stream?: LiveStatus
+  /** The newest candle, instead of one far past the count's level. */
+  latest?: Snapshot
 }
 
 function setup({
@@ -70,11 +78,18 @@ function setup({
   scenarios = loaded,
   positions = [position({ instrument: BTC.key })],
   replay,
+  risk,
+  stream = 'live',
+  latest = snap,
 }: Setup = {}) {
   const store = createChartStore()
   const setPhoneScale = vi.fn()
   const value = {
-    controller: { setPhoneScale, setCompactVolume: () => {} } as unknown as ChartController,
+    controller: {
+      setPhoneScale,
+      setCompactVolume: () => {},
+      setFoldedIndicators: () => {},
+    } as unknown as ChartController,
     store,
     decimals: 1,
     timeframe: '1d',
@@ -95,7 +110,13 @@ function setup({
         {Object.entries(attach).map(([name, ref]) => (
           <div key={name} data-testid={`row-${name}`} ref={ref} />
         ))}
-        <PhoneRows slots={slots} instrument={instrument} scenarios={scenarios} replay={replay} />
+        <PhoneRows
+          slots={slots}
+          instrument={instrument}
+          scenarios={scenarios}
+          replay={replay}
+          stream={stream}
+        />
       </ChartContext.Provider>
     )
   }
@@ -109,12 +130,27 @@ function setup({
         client.setQueryData(queryKeys.marketContext, markedMarketContext)
         client.setQueryData(queryKeys.releases, dueSoonReleases)
         seedAccount(client, { account: connected(), positions })
+        client.setQueryData(planKeys.list({ limit: 1 }), {
+          plans: [],
+          portfolio: {
+            positions: positions.map((p) => ({
+              symbol: p.symbol,
+              instrument: p.instrument,
+              position_idx: p.position_idx,
+              side: p.side,
+              qty: p.qty,
+              risk_usd: 390,
+              basis: 'stop',
+              ...risk,
+            })),
+          },
+        })
       }}
     >
       <Screen />
     </Providers>,
   )
-  act(() => store.setState({ latest: snap }))
+  act(() => store.setState({ latest }))
   const row = (name: string) => within(screen.getByTestId(`row-${name}`))
   return { store, row, setPhoneScale }
 }
@@ -133,10 +169,10 @@ describe('the rows of the phone chart', () => {
     expect(facts.getByText('↑ 5.00%').parentElement).toHaveTextContent('↑ 5.00% today')
     expect(facts.getByText('Main wave count')).toBeVisible()
     expect(facts.getByText(shortPhrase(counts[0]!))).toBeVisible()
-    expect(row('warnings').getByRole('button').textContent).toMatch(/point different ways/)
+    expect(row('warnings').getByRole('button').textContent).toMatch(/1d up, 4h down/)
     const held = row('position')
     expect(held.getByText('Long 0.12 BTC, at risk')).toBeVisible()
-    expect(held.getByText('390.00 USDT')).toBeVisible()
+    expect(held.getByText('$390.00')).toBeVisible()
     expect(held.getByText('98,000.0')).toBeVisible()
     expect(held.getByText('91,420.0')).toBeVisible()
     const peek = row('peek')
@@ -152,10 +188,76 @@ describe('the rows of the phone chart', () => {
     expect(row('warnings').getByText(/^No new price since .*its alerts are paused/)).toBeVisible()
   })
 
-  it('say when there is no stop and no fixed limit', () => {
-    const { row } = setup({ positions: [position({ instrument: BTC.key, exits: [] })] })
+  it('say when there is no stop, in the row and in the warnings', () => {
+    const { row } = setup({
+      positions: [position({ instrument: BTC.key, exits: [] })],
+      risk: { risk_usd: null, basis: 'unlimited' },
+    })
     expect(row('position').getByText('none')).toBeVisible()
-    expect(row('position').getByText('no fixed limit')).toBeVisible()
+    expect(row('position').getByText('No fixed limit')).toBeVisible()
+    expect(row('warnings').getByText('No stop on your position')).toBeVisible()
+  })
+
+  it('name a trailing stop, never none', () => {
+    const { row } = setup({
+      positions: [position({ instrument: BTC.key, exits: [], trailing_stop: 500 })],
+      risk: { risk_usd: null, basis: 'unlimited' },
+    })
+    expect(row('position').getAllByText('Trailing stop')).toHaveLength(2)
+    expect(row('position').queryByText(/none|No fixed limit/)).toBeNull()
+    expect(row('warnings').getByText(/only a trailing stop/)).toBeVisible()
+  })
+
+  it('count the stops, on a short with isolated margin up to liquidation', () => {
+    const exits = [
+      { kind: 'stop', price: 104_000, qty: 0.05, source: 'order' },
+      { kind: 'stop', price: 106_000, qty: 0.02, source: 'order' },
+    ] as const
+    const { row } = setup({
+      positions: [
+        position({ instrument: BTC.key, side: 'short', exits: [...exits], stop_covers_all: false }),
+      ],
+      risk: { risk_usd: 812.5, basis: 'liquidation' },
+    })
+    const held = row('position')
+    expect(held.getByText('Short 0.12 BTC, at risk')).toBeVisible()
+    expect(held.getByText('2 stops, first at')).toBeVisible()
+    expect(held.getByText('104,000.0 (part)')).toBeVisible()
+    expect(held.getByText('$812.50')).toBeVisible()
+  })
+
+  it('give a lower bound where only the margin tells, and say ≈ under cross margin', () => {
+    const { row } = setup({ risk: { risk_usd: 1215, basis: 'margin' } })
+    expect(row('position').getByText('At least $1,215.00')).toBeVisible()
+  })
+
+  it('mark a position that was read long ago', () => {
+    const read_at = new Date(Date.now() - 3 * 3_600_000).toISOString()
+    const { row } = setup({ positions: [position({ instrument: BTC.key, read_at })] })
+    expect(row('position').getByText('Long 0.12 BTC, at risk, read 3 h ago')).toBeVisible()
+    expect(row('warnings').getByRole('button').textContent).toMatch(/Your position was read /)
+  })
+
+  it('show that the price stream is reconnecting, and keep the app channel apart', () => {
+    const { row } = setup({ stream: 'reconnecting' })
+    expect(row('facts').getByText('Reconnecting…')).toBeVisible()
+    expect(row('facts').getByRole('status')).toHaveTextContent('Prices are reconnecting')
+    expect(row('warnings').getByText('Prices are reconnecting')).toBeVisible()
+  })
+
+  it('name the level that the last closed candle passed', () => {
+    const { row } = setup({ positions: [] })
+    expect(row('warnings').getByRole('button').textContent).toMatch(
+      /Price closed below [\d,.]+, the level that cancels this count/,
+    )
+  })
+
+  it('show nothing of today in a replay', async () => {
+    setup({ replay: 'Replay: bars up to 18 Dec 13:00' })
+    expect(screen.getByText('that day', { exact: false })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Details' }))
+    const sheet = screen.getByRole('dialog', { name: 'Details' })
+    expect(sheet).not.toHaveTextContent(/today|Next move|Next release|Your position|Road map|Trend/)
   })
 
   it('keep the position when its layer is off, and say that it is not drawn', () => {

@@ -172,6 +172,7 @@ export function ChartScreen() {
                 slots={slots}
                 instrument={instrument}
                 scenarios={scenarios}
+                stream={live.status}
                 loading={candles.status === 'pending'}
                 older={
                   candles.loadingOlder

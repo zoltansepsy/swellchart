@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import { delayText } from '@/features/instruments/instruments'
+import type { LiveStatus } from '@/features/prices/useLiveCandles'
 import { formatClock } from '@/lib/format'
 import type { Instrument } from '@/lib/market'
 import { useLive } from '@/stores/live'
@@ -8,15 +9,18 @@ import { useLive } from '@/stores/live'
 const GRACE_MS = 10_000
 
 export interface PriceStatus {
-  kind: 'live' | 'late' | 'stale' | 'lost' | 'replay'
-  /** "Binance spot, live", "no new price", "connection lost". */
+  /** The worst of the price's troubles, which the price row shows. */
+  kind: 'live' | 'late' | 'stale' | 'reconnecting' | 'replay'
+  /** "Binance spot, live", "no new price", "Reconnecting…". */
   line: string
-  /** Under an old price: "as of 16:52". */
+  /** Under an old or late price: "as of 16:52". */
   asOf: string | null
+  /** Every trouble, worst first, as the warnings list them. */
+  problems: { text: string; detail: string }[]
 }
 
-/** A lost connection counts only after 10 s, as in the banner. */
-function useLost(): boolean {
+/** The app's own update channel is down. A lost connection counts only after 10 s. */
+export function useUpdatesPaused(): boolean {
   const since = useLive((s) => s.disconnectedSince)
   const [expiredFor, setExpiredFor] = useState<number | null>(null)
   useEffect(() => {
@@ -27,18 +31,69 @@ function useLost(): boolean {
   return since !== null && expiredFor === since
 }
 
-export function usePriceStatus(
-  instrument: Instrument,
-  market: string,
-  replay: string | null,
-): PriceStatus {
-  const lost = useLost()
-  const at = instrument.last_bar_close ? formatClock(instrument.last_bar_close) : null
+export interface PriceInput {
+  instrument: Instrument
+  market: string
+  replay: string | null
+  /** The price stream of the chart; 'reconnecting' means that the price stands still. */
+  stream: LiveStatus | null
+  /** When the price shown was last true, ms: the newest candle's. */
+  newest: number | null
+  /** There is a price to show at all. */
+  priced: boolean
+}
+
+export function priceStatus({
+  instrument,
+  market,
+  replay,
+  stream,
+  newest,
+  priced,
+}: PriceInput): PriceStatus {
+  if (replay) return { kind: 'replay', line: replay, asOf: null, problems: [] }
+  const at = newest === null ? null : formatClock(new Date(newest).toISOString())
   const asOf = at && `as of ${at}`
-  if (replay) return { kind: 'replay', line: replay, asOf: null }
-  if (instrument.feed_status === 'stale') return { kind: 'stale', line: 'no new price', asOf }
-  if (lost) return { kind: 'lost', line: 'connection lost', asOf }
   const delay = delayText(instrument)
-  if (delay) return { kind: 'late', line: `${market}, ${delay} late`, asOf }
-  return { kind: 'live', line: `${market}, live`, asOf: null }
+  const stale = instrument.feed_status === 'stale'
+  const reconnecting = stream === 'reconnecting'
+  const problems = [
+    ...(stale
+      ? [
+          {
+            text: `No new price${at ? ` since ${at}` : ''}, its alerts are paused`,
+            detail:
+              'The app gets no prices for this market. Levels and alerts wait for the next one.',
+          },
+        ]
+      : []),
+    ...(reconnecting
+      ? [
+          {
+            text: 'Prices are reconnecting',
+            detail: 'The live price stream broke. The price stands still until it is back.',
+          },
+        ]
+      : []),
+    ...(delay
+      ? [
+          {
+            text: `Prices arrive ${delay} late`,
+            detail: 'This market’s data is delayed, so the price shown is not the current one.',
+          },
+        ]
+      : []),
+  ]
+  const line = stale
+    ? 'no new price'
+    : reconnecting
+      ? 'Reconnecting…'
+      : delay
+        ? `${market}, ${delay} late`
+        : // Without a price there is nothing to call live.
+          priced
+          ? `${market}, live`
+          : market
+  const kind = stale ? 'stale' : reconnecting ? 'reconnecting' : delay ? 'late' : 'live'
+  return { kind, line, asOf: kind === 'live' ? null : asOf, problems }
 }

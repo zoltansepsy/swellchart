@@ -68,7 +68,8 @@ export interface PlanDrawing {
   /** The names of the levels, for the label layout; the lines and bands are drawn here. */
   levels: LevelLabel[]
   /** Entry, stop and first target; not the liquidation or later targets. */
-  autoscale: { min: number; max: number }
+  /** null: something else decides the scale (the phone). */
+  autoscale: { min: number; max: number } | null
   /** Spot equivalents. */
   approximate: boolean
 }

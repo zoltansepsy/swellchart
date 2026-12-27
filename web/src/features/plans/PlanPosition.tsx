@@ -13,51 +13,10 @@ import { isOld, positionOld } from '@/features/account/freshness'
 import { useServerNow } from '@/features/account/useServerNow'
 import { needsAnswer, useMatches } from '@/features/matches/queries'
 import { formatQty, formatUsd } from '@/features/plans/format'
-import type { MarginMode } from '@/lib/account'
+import { atRisk } from '@/features/plans/positionRisk'
 import { formatPrice } from '@/lib/format'
-import type { Plan, PlanPosition as Position } from '@/lib/plans'
+import type { Plan } from '@/lib/plans'
 import { cn } from '@/lib/utils'
-
-/**
- * What the position can lose, and by what that is measured. The plan's figure is left out when plans
- * share the position. Without a limit the note says why: a stop that is missing or does not close all
- * of it, together with what lets the loss go past the position's margin.
- */
-function atRisk(
-  p: Position,
-  planned: string | null,
-  margin: MarginMode | null | undefined,
-): { value: string; note: string } {
-  const stop = p.stop === null ? 'there is no fixed stop' : 'no stop closes all of it'
-  if (p.risk_basis === 'unknown') {
-    return {
-      value: 'Not known',
-      note: `${stop}, and Bybit gives no liquidation price or margin to measure by`,
-    }
-  }
-  if (p.risk_basis === 'unlimited' || p.risk_usd === null) {
-    const why = p.auto_add_margin
-      ? ' and auto-add margin is on'
-      : margin === 'cross' || margin === 'portfolio'
-        ? ` and the account uses ${margin} margin`
-        : ''
-    return { value: 'No fixed limit', note: `because ${stop}${why}` }
-  }
-  const usd = formatUsd(p.risk_usd)
-  const plan = planned === null ? '' : `, planned ${planned}`
-  switch (p.risk_basis) {
-    case 'stop':
-      return { value: usd, note: `if the stop is hit${plan}` }
-    case 'liquidation':
-      return { value: usd, note: `up to the liquidation price${plan}` }
-    case 'margin':
-      // A lower bound: margin added by hand may be missing from it.
-      return {
-        value: `At least ${usd}`,
-        note: `its margin${p.liq_price === null ? ': Bybit gives no liquidation price' : ''}${plan}`,
-      }
-  }
-}
 
 const list = (ids: readonly number[]) => {
   const names = ids.map((id) => `#${id}`)
