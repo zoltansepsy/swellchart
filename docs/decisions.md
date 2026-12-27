@@ -3,6 +3,18 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27 · Label layout, after its review (#132)
+
+- **A warning is never cut.** "no stop" and "old" stay whole on a 360 px phone: the name before them gets shorter, and the
+  column may then be wider than its share. The card shows warnings first, also in its short form.
+- **Who must stay on a low pane:** of a plan only its stop. Then, in order, your own levels, the price now, the invalid
+  level, the plan's stop and entry, targets.
+- **The strip at the newest candle** is free of names but not of wave numbers and the names of counts that end there.
+- **A tap on a phone shows the card first,** for every mark; "Details" opens the rest. A mouse click opens details at once.
+- **A target area has one price,** its near edge, on the chart, in the legend and in the card, which says "From … to …".
+- **The old legend still covers names on a phone.** Nothing is done about it here: the change that moves the legend off the
+  chart is merged together with this one.
+
 ## 2026-12-26 · Label layout (#132)
 
 - **One layout for all chart labels** (`features/chart/overlays/labels`): a layer only asks for labels; pure functions place
