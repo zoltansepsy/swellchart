@@ -563,7 +563,7 @@ const PLANS_AND_MONEY = group('Plans and money', {
 const CONTEXT = group('Market mood, releases, news and trend', {
   'market-cap': {
     hint: 'What all coins are worth together, as one source counts it. Samples, not traded prices.',
-    more: 'Without Bitcoin takes Bitcoin’s share out of the total. The source can be wrong; samples that are clearly faults are left out.',
+    more: 'Without Bitcoin takes Bitcoin’s share out of the total. The source can be wrong: a sample whose total jumps while Bitcoin and ether stand still is left out.',
     used: ['chart'],
   },
   'market-mood': {

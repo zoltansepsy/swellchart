@@ -11,9 +11,11 @@ export interface MarketCap {
   source: string
   source_name: string
   source_url: string
-  state: 'ok' | 'waiting' | 'not_updating' | 'off' | 'unavailable'
+  state: 'ok' | 'newest_left_out' | 'waiting' | 'not_updating' | 'off' | 'unavailable'
   reason: string | null
   not_updating_since: string | null
+  /** Set when the newest stored samples are faulty and left out: the last shown one's time. */
+  shown_until: string | null
   collected_since: string | null
   read_at: string | null
   periods: CapPeriod[]
@@ -24,6 +26,8 @@ export interface CapPeriod {
   ts: string
   total_usd: number
   btc_percent: number | null
+  /** When the period's last sample is from: the value is that sample's. */
+  last_ts: string
 }
 
 export const capKey = (tf: CapTimeframe) => ['market-cap', tf] as const

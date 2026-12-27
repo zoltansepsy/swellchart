@@ -9,26 +9,32 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { label } from '@/features/help/terms'
 import { useMarketCap, type CapTimeframe, type MarketCap } from '@/features/marketCap/api'
 import { CapLine } from '@/features/marketCap/CapLine'
-import { runs, type View } from '@/features/marketCap/series'
-import { formatClock } from '@/lib/format'
+import { dayName, fullStamp, runs, stamp, type View } from '@/features/marketCap/series'
+import { cn } from '@/lib/utils'
 import { TIMEFRAMES } from '@/stores/ui'
 
 const VIEWS: Record<View, string> = { total: 'Total', 'without-btc': 'Without Bitcoin' }
 
-const since = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'UTC' })
-
-/** Why the line is not up to date, or null when it is. */
-function trouble(data: MarketCap): string | null {
-  const at = data.not_updating_since ? formatClock(data.not_updating_since) : null
+/** Why the line is not up to date: nothing when it is. */
+function troubles(data: MarketCap): string[] {
+  const at = data.not_updating_since ? fullStamp(Date.parse(data.not_updating_since)) : null
+  const out: string[] = []
   if (data.state === 'not_updating') {
-    return at ? `Not updating since ${at}.` : 'Not updating: the source cannot be read.'
+    out.push(at ? `Not updating since ${at}.` : 'Not updating: the source cannot be read.')
   }
   if (data.state === 'off') {
-    return at
-      ? `Collecting is switched off. The newest sample is of ${at}.`
-      : 'Collecting is switched off.'
+    out.push(
+      at
+        ? `Collecting is switched off. The newest sample is of ${at}.`
+        : 'Collecting is switched off.',
+    )
   }
-  return null
+  if (data.shown_until) {
+    out.push(
+      `The newest samples look wrong and are not shown. Last one shown: ${stamp(Date.parse(data.shown_until))}.`,
+    )
+  }
+  return out
 }
 
 function Choice<T extends string>({
@@ -78,7 +84,7 @@ export function MarketCapScreen() {
           </div>
           <p className="text-sm text-muted-foreground">
             Samples every 5 minutes
-            {data?.collected_since && ` since ${since.format(new Date(data.collected_since))}`}. Not
+            {data?.collected_since && ` since ${dayName(Date.parse(data.collected_since))}`}. Not
             traded prices. Context, not a signal.
           </p>
           <p className="text-xs text-muted-foreground">
@@ -114,6 +120,19 @@ export function MarketCapScreen() {
             onChange={setTf}
           />
         </div>
+        <p className="text-xs text-muted-foreground">
+          Newest 1,000 periods. 1w shows everything since 2017.
+        </p>
+        {query.isPlaceholderData && (
+          <p role="status" className="text-sm">
+            Loading {tf}
+          </p>
+        )}
+        {query.isError && data && (
+          <p role="status" className="text-sm text-warning">
+            Could not refresh, as of {fullStamp(Date.parse(data.as_of))}.
+          </p>
+        )}
         <QueryStates
           query={query}
           label="market cap"
@@ -121,20 +140,21 @@ export function MarketCapScreen() {
         >
           {(shown) => {
             const parts = runs(shown.periods, shown.tf, view)
-            const problem = trouble(shown)
             return (
-              <>
-                {problem && (
-                  <p role="status" className="text-sm text-warning">
+              // The line of the period chosen before is dimmed until the new one is here.
+              <div className={cn('flex flex-col gap-4', query.isPlaceholderData && 'opacity-50')}>
+                {troubles(shown).map((problem) => (
+                  <p key={problem} role="status" className="text-sm text-warning">
                     {problem}
                   </p>
-                )}
+                ))}
                 {parts.length > 0 ? (
                   <CapLine
                     key={`${shown.tf} ${view}`}
                     parts={parts}
                     tf={shown.tf}
                     name={VIEWS[view]}
+                    asOf={Date.parse(shown.as_of)}
                   />
                 ) : (
                   <EmptyState icon={ChartLine} title="No samples to show">
@@ -145,7 +165,7 @@ export function MarketCapScreen() {
                         : 'The line appears after the first samples are collected.'}
                   </EmptyState>
                 )}
-              </>
+              </div>
             )
           }}
         </QueryStates>

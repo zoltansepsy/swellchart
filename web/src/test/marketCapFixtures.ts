@@ -12,6 +12,7 @@ export function capPeriods(count: number): CapPeriod[] {
       ts: new Date(END - back * DAY).toISOString(),
       total_usd: (2.09 - back * 0.004 + Math.sin(back / 5) * 0.05) * 1e12,
       btc_percent: 60,
+      last_ts: new Date(END - back * DAY + DAY - 300_000).toISOString(),
     }
   })
 }
@@ -26,6 +27,7 @@ export function capData(over: Partial<MarketCap> = {}): MarketCap {
     state: 'ok',
     reason: null,
     not_updating_since: null,
+    shown_until: null,
     collected_since: '2017-08-17T00:00:00Z',
     read_at: '2027-01-10T12:00:00Z',
     periods: capPeriods(90),
