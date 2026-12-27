@@ -15,10 +15,16 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **The journal form names the price by what happened** ("Price you paid" or "Price you sold at"), so that a short is
   not told it paid its entry. The entry fields stay as the API has them: no size and no time.
 - **Buttons stay as they are** (no "More" menu yet): nothing is hidden by moving them.
+- **Ruler names are placed for the measured width**, not for the narrowest ruler: a name stored as a share of 280 px
+  stood over another mark on a wide card. A narrow ruler says which target it could not name.
+- **An ended plan raises no alarm:** its warnings stay, as what was said when it was made.
+- **A closed hint builds nothing:** its card is made at the first opening, and all hints share one reading of the
+  screen size, so that a long list of cards stays quick.
 - **The plans table has no hints in its heads at phone width:** they cut the head "Entry" there, and the card one
   press away has them all. A matched trade reads "0.12 BTC at 101,250.0", not "@".
 - **The text check no longer reports a line at the edge of a scrolled list** when a box around the whole list ends
-  there too: where the list stands is not a fault of the text.
+  there too: where the list stands is not a fault of the text. Only a line that scrolling can bring into sight as a
+  whole counts so: not one taller than its list, nor one before its start.
 
 ## 2026-12-26 · A check for texts that touch and numbers without a name (#132)
 
