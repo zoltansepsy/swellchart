@@ -68,8 +68,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
   80 px hold two stops and two liquidations; the library cannot set a least height for one pane, so none is set.
 - **Levels of different positions never share a label** (`group`), and "…, 2 orders" is opt-in (`fold`), for take
   profits only: a stop or a liquidation that disappears into another one hides a price that matters.
-- **A release's dot and a news count may lie over candles** (`shortOver`), names never: otherwise a release or its
-  news could not be reached where the price runs low in the pane.
+- **A release's dot may lie over candles** (`shortOver`), names never: otherwise a release could not be reached
+  where the price runs low in the pane. A news count without room is left out and counted in "+N more
+  labels": a bare number said nothing (2026-12-27).
 - **News marks are at least 64 px apart** (28 before), so that "31 news" does not touch the next one. "News marks start
   here" is now said in the news card.
 - **The hover cards became one** (`ChartHint`), fed by what each layer says about its marks (`useMarks`).
@@ -79,6 +80,17 @@ Newest first. Each entry says what was decided, why, and what would change it.
   the axis from it, so decimals there made the phone's axis 92 px wide. The crosshair's axis label is whole too.
 - **The column and the pills are plain rectangles and paths only where round** (wave pills): a rounded path per box
   was the largest part of the drawing.
+
+## 2026-12-27 · A target price has been at counts as reached (#132)
+
+- **Why:** targets reached weeks ago read as lying ahead once price had come part of the way back, because only the
+  last close was looked at.
+- **Reached:** the last close is past the area, or the wave in progress has touched its near edge. For the second
+  the web uses the wave's stored end. It is never farther than the market went, but can lag it (the engine leaves
+  it out of what counts as a change), so a reached target can show late, never wrongly. A finished pattern has no
+  such point for what follows it: only the last close tells.
+- **Reached targets do not end a count:** only its invalid level does, and the card says so.
+- **One price where both ends of an area read the same,** and “last changed” instead of “as of”.
 
 ## 2026-12-27 · CME ether futures, ready to load and hidden (#142)
 

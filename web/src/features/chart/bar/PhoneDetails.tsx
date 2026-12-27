@@ -92,7 +92,7 @@ export function PhoneDetails({
                 />
               )}
               <Fact
-                term="likelihood"
+                term="ranking"
                 label={rankedName(chosen.rank)}
                 value={likelihoodText(chosen.relative_confidence)}
                 note="a ranking, not a probability"

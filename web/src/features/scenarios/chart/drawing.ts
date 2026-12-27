@@ -1,6 +1,8 @@
 import type { UTCTimestamp } from 'lightweight-charts'
 
+import { label as termLabel } from '@/features/help/terms'
 import type { LevelLabel } from '@/features/chart/overlays/labels/types'
+import { targetReached } from '@/features/scenarios/plain'
 import type { Zone } from '@/features/chart/overlays/ZonePrimitive'
 import type { ReadoutLevel, Tone } from '@/features/chart/overlays/types'
 import {
@@ -272,8 +274,8 @@ export function summarySentence(
       ? `Invalidation ${p(s.invalidation.price)} (${triggerWord(s.invalidation.trigger)}).`
       : `Invalidation: ${NO_LEVEL}.`,
     ...s.targets.slice(0, MAX_TARGETS).map((t, i) => {
-      const [near, far] = edges(t.zone, levelStart(s)?.price)
-      return `Target ${i + 1}: from ${p(near)} to ${p(far)}.`
+      const [near, far] = edges(t.zone, levelStart(s)?.price).map(p)
+      return `Target ${i + 1}: ${near === far ? near : `from ${near} to ${far}`}.`
     }),
   ]
   return parts.join(' ')
@@ -337,10 +339,13 @@ export function describeObject(
   if (!t) return null
   const [near, far] = edges(t.zone, levelStart(s)?.price)
   const [, ...basis] = targetLabel(n, t.basis, s.degree).split(' · ')
+  // The chart's close is the live one, so it is newer than the count.
+  const last = lastClose === null ? null : { price: lastClose, closedAt: Date.now() }
   return [
     targetName(n + 1),
-    `From ${p(near)} to ${p(far)}`,
+    p(near) === p(far) ? p(near) : `From ${p(near)} to ${p(far)}`,
     ...basis,
+    ...(targetReached(s, t.zone, last) ? [termLabel('target-passed')] : []),
     // To the edge named first; inside the area there is no distance to give.
     ...(lastClose !== null && (lastClose - near) * (lastClose - far) > 0 ? away(near) : []),
   ]

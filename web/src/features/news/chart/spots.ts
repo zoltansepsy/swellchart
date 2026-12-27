@@ -11,13 +11,14 @@ export interface Where {
   size: () => { width: number; height: number }
 }
 
-/** How many headlines, above the release names; the newest first where there is no room. */
+/**
+ * How many headlines, above the release names; the newest first where there is no room. Without
+ * room for "9 news" the mark is left out and counted: a bare number says nothing.
+ */
 export function newsSpots(groups: readonly MarkGroup[], where: Where): SpotLabel[] {
   return groups.map((group, i) => ({
     id: groupId(group),
     text: newsName(group.marks.length),
-    short: String(group.marks.length),
-    shortOver: true,
     tone: 'muted',
     look: 'outline',
     rank: 15.5 + i / 10_000,
