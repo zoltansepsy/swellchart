@@ -143,7 +143,7 @@ export function GapTable({
                     className={cn(
                       'h-auto min-h-6 shrink whitespace-normal',
                       // Never wider than the cell's padding, or the table runs over its room.
-                      narrow ? '-mx-1' : '-mx-1.5',
+                      narrow ? '-mx-1 px-1' : '-mx-1.5',
                       c.numeric && 'flex-row-reverse text-right',
                     )}
                     // The visible label is in the name (WCAG 2.5.3): "Sort by fills at, cme".
