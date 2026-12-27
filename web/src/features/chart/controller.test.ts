@@ -99,6 +99,7 @@ vi.mock('lightweight-charts', () => {
     CrosshairMode: { Normal: 0 },
     LineStyle: { Dotted: 1, Dashed: 2 },
     TickMarkType: {},
+    PriceScaleMode: { Normal: 0, Logarithmic: 1 },
   }
 })
 
@@ -472,6 +473,22 @@ describe('ChartController hover', () => {
 })
 
 describe('ChartController layout', () => {
+  it('keeps the rows of names at the bottom free on the phone scale', () => {
+    const { controller, candles } = setup()
+    Object.assign(candles.scale, { options: () => ({ mode: 0 }) })
+    const spy = vi.spyOn(candles, 'applyOptions')
+    controller.setPhoneScale([])
+    const provider = spy.mock.calls[0]![0].autoscaleInfoProvider as (original: () => unknown) => {
+      margins: { below: number }
+    }
+    const below = () => provider(() => ({ priceRange: { minValue: 1, maxValue: 2 } })).margins.below
+    expect(below()).toBe(34)
+    controller.setBottomRow('news', () => 62)
+    expect(below()).toBe(62)
+    controller.setBottomRow('news', null)
+    expect(below()).toBe(34)
+  })
+
   it('derives the price pane top margin from the legend height', () => {
     const { controller, candles } = setup()
     controller.setLegendBottom(112)

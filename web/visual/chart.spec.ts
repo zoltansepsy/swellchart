@@ -56,6 +56,16 @@ const SHOTS: Shot[] = [
   { story: 'chart-label-layer--huge-prices', viewports: BOTH, themes: ['dark'] },
   { story: 'chart-label-layer--two-positions', viewports: BOTH, themes: ['dark'] },
   { story: 'chart-label-layer--two-positions-phone', viewports: ['phone'], themes: ['dark'] },
+  { story: 'chart-phone--crowded', viewports: ['phone'], themes: THEMES },
+  { story: 'chart-phone--candles-failed', viewports: ['phone'], themes: ['dark'] },
+  { story: 'chart-phone--no-candles', viewports: ['phone'], themes: ['dark'] },
+  { story: 'chart-phone--no-new-price', viewports: ['phone'], themes: ['dark'] },
+  { story: 'chart-phone--arrives-late', viewports: ['phone'], themes: ['dark'] },
+  { story: 'chart-phone--connection-lost', viewports: ['phone'], themes: ['dark'] },
+  { story: 'chart-phone--no-counts-on-length', viewports: ['phone'], themes: ['dark'] },
+  { story: 'chart-phone--market-without-counts', viewports: ['phone'], themes: ['dark'] },
+  { story: 'chart-phone--counts-switched-off', viewports: ['phone'], themes: ['dark'] },
+  { story: 'chart-phone--loading', viewports: ['phone'], themes: ['dark'], noReady: true },
 ]
 
 for (const { story, viewports, themes, palette = 'standard', noReady } of SHOTS) {

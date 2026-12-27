@@ -16,4 +16,9 @@ describe('newsSpots', () => {
     expect(spot).not.toHaveProperty('short')
     expect(spot).not.toHaveProperty('shortOver')
   })
+
+  it('may stand next to the newest candle on a phone', () => {
+    expect(newsSpots([group], { ...where, phone: true })[0]!.atNewest).toBe(true)
+    expect(newsSpots([group], where)[0]!.atNewest).toBeUndefined()
+  })
 })

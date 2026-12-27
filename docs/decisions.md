@@ -14,6 +14,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
   the candles keep 60% of its height.
 - **Targets the price has already been at leave the chart,** so that they do not look like targets ahead.
 - **A turned phone** shows the price row and the chart.
+- **Release names and news marks have rows of their own on a phone:** while one is in view, the scale keeps the
+  candles out of them, and a release is named by its short word ("CPI") rather than a dot, also next to the
+  newest candle.
 - **Not built yet:** "Show on chart", the gap's name with how much is filled, and the first warning on a turned phone.
 - **What would change it:** how the owner finds it on their phone.
 

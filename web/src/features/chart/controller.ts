@@ -116,6 +116,7 @@ export class ChartController {
   private macdState: MacdState | null = null
   private legendBottom = 0
   private phoneScale = false
+  private readonly bottomRows = new Map<string, () => number>()
   private appliedTop = -1
   /** Volume, RSI and MACD updates for the forming bar wait here (see `deferTail`). */
   private pendingFrom: number | null = null
@@ -478,13 +479,28 @@ export class ChartController {
               const range = scaleRange({ min: minValue, max: maxValue }, wanted, [], log)
               return {
                 priceRange: { minValue: range.min, maxValue: range.max },
-                margins: { above: 30, below: 34 },
+                margins: {
+                  above: 30,
+                  below: Math.max(34, ...[...this.bottomRows.values()].map((row) => row())),
+                },
               }
             },
     })
     if (this.phoneScale) {
       this.candles.priceScale().applyOptions({ scaleMargins: { top: 0, bottom: 0 } })
     } else this.applyTopMargin()
+  }
+
+  /**
+   * What a layer's names along the bottom of the price pane need now, in pixels: 0 with none in
+   * view. The phone's scale leaves that free of candles. null: the layer is gone.
+   */
+  setBottomRow(owner: string, height: (() => number) | null) {
+    if (this.destroyed) return
+    if (height) this.bottomRows.set(owner, height)
+    else this.bottomRows.delete(owner)
+    // Any option of the series makes the scale ask again.
+    if (this.phoneScale) this.candles.applyOptions({})
   }
 
   private applyTopMargin() {

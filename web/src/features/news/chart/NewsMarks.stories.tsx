@@ -1,6 +1,10 @@
+import { PhoneLayout } from '@/features/chart/bar/PhoneLayout'
+import { PhoneRows } from '@/features/chart/bar/PhoneRows'
+import type { PhoneSlots } from '@/features/chart/bar/rows'
 import { ChartView } from '@/features/chart/ChartView'
 import { ReleaseLayer } from '@/features/context/chart/ReleaseLayer'
 import { NewsLayer } from '@/features/news/chart/NewsLayer'
+import type { ChartScenarios } from '@/features/scenarios/chart/useChartScenarios'
 import { TrendStripLayer } from '@/features/trend/chart/TrendStripLayer'
 import { queryKeys } from '@/lib/queryKeys'
 import type { MarksTimeframe } from '@/lib/news'
@@ -32,7 +36,42 @@ const OFFICIAL = newsMarks({
   ],
 })
 
-function Story({ timeframe }: { timeframe: keyof typeof BARS & MarksTimeframe }) {
+const SCENARIOS_OFF: ChartScenarios = {
+  status: 'success',
+  error: null,
+  retry: () => {},
+  all: [],
+  top: [],
+  shown: [],
+  highlighted: null,
+  extra: null,
+  select: () => {},
+}
+
+function Story({
+  timeframe,
+  phone = false,
+}: {
+  timeframe: keyof typeof BARS & MarksTimeframe
+  phone?: boolean
+}) {
+  const chart = (slots?: PhoneSlots) => (
+    <ChartStory
+      instrument={BTC}
+      timeframe={timeframe}
+      candles={candlesState(BARS[timeframe], { key: `${BTC.key}|${timeframe}` })}
+      bare={phone}
+      fill={phone}
+      overlays={
+        <>
+          <ReleaseLayer />
+          <TrendStripLayer instrument={BTC} timeframe={timeframe} />
+          <NewsLayer />
+          {slots && <PhoneRows slots={slots} instrument={BTC} scenarios={SCENARIOS_OFF} />}
+        </>
+      }
+    />
+  )
   return (
     <Providers
       seed={(c) => {
@@ -42,18 +81,13 @@ function Story({ timeframe }: { timeframe: keyof typeof BARS & MarksTimeframe })
         seedTrendHistory(c)
       }}
     >
-      <ChartStory
-        instrument={BTC}
-        timeframe={timeframe}
-        candles={candlesState(BARS[timeframe], { key: `${BTC.key}|${timeframe}` })}
-        overlays={
-          <>
-            <ReleaseLayer />
-            <TrendStripLayer instrument={BTC} timeframe={timeframe} />
-            <NewsLayer />
-          </>
-        }
-      />
+      {phone ? (
+        <div className="h-dvh">
+          <PhoneLayout instrument={BTC.key} chart={chart} />
+        </div>
+      ) : (
+        chart()
+      )}
     </Providers>
   )
 }
@@ -88,7 +122,8 @@ export const Daily = meta.story({
   render: () => <Story timeframe="1d" />,
 })
 
+/** The phone's screen: its scale keeps the rows of the release names and the news marks free. */
 export const Phone = meta.story({
   beforeEach: setup('1h', 'phone'),
-  render: () => <Story timeframe="1h" />,
+  render: () => <Story timeframe="1h" phone />,
 })
