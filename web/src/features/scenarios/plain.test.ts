@@ -14,7 +14,10 @@ import {
   ruleWords,
   touchCounts,
   shortPhrase,
-  targetPassed,
+  targetReached,
+  allReachedNote,
+  areaText,
+  changedText,
 } from '@/features/scenarios/plain'
 import type { Direction, Pattern, Scenario, Wave } from '@/lib/contract'
 
@@ -238,17 +241,17 @@ describe('the sentence', () => {
     const c = count('impulse', way, [...labels], true)
     const above = closed(120)
     const below = closed(80)
-    expect(targetPassed(c, [90, 110], up ? above : below)).toBe(true)
-    expect(targetPassed(c, [90, 110], up ? below : above)).toBe(false)
-    expect(targetPassed(c, [90, 110], closed(100))).toBe(false)
+    expect(targetReached(c, [90, 110], up ? above : below)).toBe(true)
+    expect(targetReached(c, [90, 110], up ? below : above)).toBe(false)
+    expect(targetReached(c, [90, 110], closed(100))).toBe(false)
   })
 
   it('judges a target of a finished move by its correction, against the move', () => {
     const done = count('impulse', 'up', FIVE, false)
-    expect(targetPassed(done, [90, 110], closed(80))).toBe(true)
-    expect(targetPassed(done, [90, 110], closed(120))).toBe(false)
-    expect(targetPassed({ ...done, status: 'superseded' }, [90, 110], closed(80))).toBe(false)
-    expect(targetPassed(done, [90, 110], { price: 80, closedAt: 0 })).toBe(false)
+    expect(targetReached(done, [90, 110], closed(80))).toBe(true)
+    expect(targetReached(done, [90, 110], closed(120))).toBe(false)
+    expect(targetReached({ ...done, status: 'superseded' }, [90, 110], closed(80))).toBe(false)
+    expect(targetReached(done, [90, 110], { price: 80, closedAt: 0 })).toBe(false)
   })
 
   it('says a correction is still running after a finished move', () => {
@@ -379,5 +382,84 @@ describe('the rule as people speak', () => {
     expect(levelPassed(s, 100)).toBe(true)
     expect(passedWarning(s, closed(100))).toMatch(/^The last close is at this level\./)
     expect(countSentence(s, 2)).toContain('if price trades at or below 100.00.')
+  })
+})
+
+describe('targets already reached', () => {
+  /** A count whose wave in progress has run as far as `extreme`. */
+  const at = (
+    pattern: Pattern,
+    direction: Direction,
+    labels: string[],
+    extreme: number,
+    level: number,
+    zones: [number, number][],
+  ) => {
+    const c = count(pattern, direction, labels, true, {
+      invalidation: { price: level, rule: 'a rule', trigger: 'trade_through' },
+      targets: zones.map((zone) => ({ zone, basis: [], strength: 0.5, confluence: [] })),
+    })
+    c.waves[labels.length - 1]!.end = { price: extreme }
+    return c
+  }
+  // Wave C of a zigzag down: it ran to 40,832.87, past both targets, and came part of the way back.
+  const owner = at('zigzag', 'down', ABC, 40_832.87, 87_395.67, [
+    [54_294.56, 54_294.56],
+    [49_174.51, 49_174.51],
+  ])
+  const last = closed(49_865)
+
+  it('knows a target the wave has touched, though price has come back', () => {
+    for (const t of owner.targets) expect(targetReached(owner, t.zone, last)).toBe(true)
+    // The stored extreme needs no close.
+    expect(targetReached(owner, owner.targets[1]!.zone, null)).toBe(true)
+  })
+
+  it('says that all are reached and what still proves the count wrong', () => {
+    expect(allReachedNote(owner, 2, last)).toBe(
+      'The price has reached all targets of this count. It stays valid until the price goes above 87,395.67, but it no longer says how far the move goes.',
+    )
+  })
+
+  it('leaves the level out where there is none', () => {
+    const none = { ...owner, invalidation: { ...owner.invalidation, price: 0 } }
+    expect(allReachedNote(none, 2, last)).toBe(
+      'The price has reached all targets of this count. It no longer says how far the move goes.',
+    )
+  })
+
+  it('judges a count up, and a fourth wave against its count', () => {
+    const up = at('impulse', 'up', ['1', '2', '3'], 130, 90, [[120, 125]])
+    expect(targetReached(up, up.targets[0]!.zone, closed(110))).toBe(true)
+    expect(allReachedNote(up, 0, closed(110))).toContain('until the price goes below 90,')
+    const fourth = at('impulse', 'up', ['1', '2', '3', '4'], 104, 90, [[100, 105]])
+    expect(targetReached(fourth, fourth.targets[0]!.zone, closed(115))).toBe(true)
+    expect(targetReached(fourth, [90, 95], closed(115))).toBe(false)
+  })
+
+  it('keeps quiet about a target that is not reached', () => {
+    const up = at('impulse', 'up', ['1', '2', '3'], 119, 90, [
+      [100, 110],
+      [120, 125],
+    ])
+    expect(targetReached(up, [120, 125], closed(110))).toBe(false)
+    expect(allReachedNote(up, 0, closed(110))).toBeNull()
+  })
+
+  it('writes one price where both ends read the same', () => {
+    const p = (n: number) => n.toFixed(2)
+    expect(areaText([54_294.561, 54_294.559], p)).toBe('54294.56')
+    expect(areaText([110, 100], p)).toBe('100.00–110.00')
+    expect(awayRangeText(-1.401, -1.399, 1)).toBe('1.4% below the last close')
+  })
+
+  it('says when a count last changed, with the day when it was not today', () => {
+    const now = new Date(2026, 11, 27, 23, 0)
+    expect(changedText(new Date(2026, 11, 27, 3, 0).toISOString(), now)).toBe(
+      'last changed today 03:00',
+    )
+    expect(changedText(new Date(2026, 11, 26, 3, 0).toISOString(), now)).toBe(
+      'last changed 26 Dec 03:00',
+    )
   })
 })

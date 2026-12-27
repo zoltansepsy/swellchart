@@ -1,5 +1,7 @@
 import type { UTCTimestamp } from 'lightweight-charts'
 
+import { label as termLabel } from '@/features/help/terms'
+import { areaText, targetReached } from '@/features/scenarios/plain'
 import type { Zone } from '@/features/chart/overlays/ZonePrimitive'
 import type { PriceTag, ReadoutLevel, Tone } from '@/features/chart/overlays/types'
 import {
@@ -226,7 +228,7 @@ export function summarySentence(
       : `Invalidation: ${NO_LEVEL}.`,
     ...s.targets
       .slice(0, MAX_TARGETS)
-      .map((t, i) => `Target ${i + 1}: ${p(Math.min(...t.zone))} to ${p(Math.max(...t.zone))}.`),
+      .map((t, i) => `Target ${i + 1}: ${areaText(t.zone, p, ' to ')}.`),
   ]
   return parts.join(' ')
 }
@@ -277,5 +279,8 @@ export function describeObject(
   const [name, ...basis] = label.split(' · ')
   // The distance is to the edge nearer the last close, as the readout measures it.
   const nearEdge = lastClose === null || lastClose < low ? low : lastClose > high ? high : lastClose
-  return `${name} ${p(low)}–${p(high)}${basis.length ? ` · ${basis.join(' · ')}` : ''}${lastClose !== null && nearEdge !== lastClose ? away(nearEdge) : ''}`
+  // The chart's close is the live one, so it is newer than the count.
+  const last = lastClose === null ? null : { price: lastClose, closedAt: Date.now() }
+  const reached = targetReached(s, t.zone, last) ? ` · ${termLabel('target-passed')}` : ''
+  return `${name} ${areaText(t.zone, p)}${basis.length ? ` · ${basis.join(' · ')}` : ''}${reached}${lastClose !== null && nearEdge !== lastClose ? away(nearEdge) : ''}`
 }
