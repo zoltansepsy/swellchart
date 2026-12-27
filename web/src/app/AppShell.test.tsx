@@ -67,7 +67,9 @@ describe('AppShell on desktop', () => {
     const nav = await screen.findByRole('navigation', { name: 'Screens' })
     await userEvent.click(nav.querySelector('a[href="/plans"]')!)
     // Screens load lazily, so the navigation completes once the heading appears.
-    expect(await screen.findByRole('heading', { name: 'No trade plans right now' })).toBeInTheDocument()
+    expect(
+      await screen.findByRole('heading', { name: 'No trade plans right now' }),
+    ).toBeInTheDocument()
   })
 
   it('switches timeframe with the number keys and toggles gaps with G', async () => {

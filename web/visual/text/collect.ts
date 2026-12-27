@@ -128,6 +128,8 @@ export function collect(): TextPage {
       // Scrolled out of a list: what the boxes around the list cut off is then no matter.
       let scrolledX = false
       let scrolledY = false
+      // A list that scrolls and stands across the line: its top and bottom edge.
+      let across: [number, number] | null = null
       for (const c of all) {
         const [left, top, right, bottom] = c.box
         const outX = c.x && (glyph[2] <= left + 1 || glyph[0] >= right - 1)
@@ -138,7 +140,14 @@ export function collect(): TextPage {
         if (c.x && !outX && !scrolls && (glyph[2] > right + 1.5 || glyph[0] < left - 1.5))
           cut = true
         // Cut at the top or bottom of a list that scrolls is only where the scrolling stands.
-        if (c.hardY && !outY && (glyph[3] > bottom + 1.5 || glyph[1] < top - 1.5)) cut = true
+        // The same for a box around that list, as long as it leaves the whole list in sight.
+        if (c.hardY && !outY) {
+          const below = glyph[3] > bottom + 1.5 && !(across && bottom >= across[1] - 1)
+          const above = glyph[1] < top - 1.5 && !(across && top <= across[0] + 1)
+          if (below || above) cut = true
+        }
+        if (c.y && !c.hardY && (glyph[3] > bottom + 1.5 || glyph[1] < top - 1.5))
+          across = [top, bottom]
         if (visible)
           visible = cross(visible, [
             c.x ? left : -Infinity,

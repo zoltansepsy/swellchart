@@ -15,6 +15,10 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **The journal form names the price by what happened** ("Price you paid" or "Price you sold at"), so that a short is
   not told it paid its entry. The entry fields stay as the API has them: no size and no time.
 - **Buttons stay as they are** (no "More" menu yet): nothing is hidden by moving them.
+- **The plans table has no hints in its heads at phone width:** they cut the head "Entry" there, and the card one
+  press away has them all. A matched trade reads "0.12 BTC at 101,250.0", not "@".
+- **The text check no longer reports a line at the edge of a scrolled list** when a box around the whole list ends
+  there too: where the list stands is not a fault of the text.
 
 ## 2026-12-26 · A check for texts that touch and numbers without a name (#132)
 
