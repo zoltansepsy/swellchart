@@ -60,7 +60,10 @@ function columnsFor(kind: LedgerKind, openOnly: boolean): Column[] {
   const fills = label('fills-at').replace(' ', '\u00a0')
   return [
     { id: 'market', label: 'Market' },
-    { id: 'kind', label: label('gap-kind'), term: 'gap-kind' },
+    // A fair value gap has no kind but its candle length, which is what the cells show.
+    cme
+      ? { id: 'kind', label: label('gap-kind'), term: 'gap-kind' }
+      : { id: 'kind', label: label('timeframe'), term: 'timeframe' },
     { id: 'date', label: 'Date' },
     {
       id: 'level',

@@ -85,6 +85,12 @@ describe('GapTable', () => {
     expect(document.querySelector('tbody [aria-hidden].rounded-full')).toBeNull()
   })
 
+  it('heads the fair value gap column "Candle length", not "Kind of gap"', () => {
+    renderTable({ kind: 'fvg', gaps: ledgerGaps().filter((g) => g.kind === 'fvg') })
+    expect(screen.getByRole('button', { name: 'Sort by candle length' })).toBeInTheDocument()
+    expect(screen.queryByText('Kind of gap')).toBeNull()
+  })
+
   it('does not count an untracked gap as open for its age', () => {
     renderTable({ gaps: [fixtureGap({ tracked: false, age_seconds: 30 * 86_400 })] })
     expect(screen.getByRole('cell', { name: '30 d ago' })).toBeInTheDocument()
