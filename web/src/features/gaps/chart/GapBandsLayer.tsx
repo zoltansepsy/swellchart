@@ -176,7 +176,7 @@ export function GapBandsLayer({ owner, look, bands, gaps, primary, summary }: Pr
         const [name, ...lines] = describeBand(band, gap, price, decimals, instruments ?? [])
         return { name: name!, term: owner === 'gaps' ? 'cme-gap' : 'fair-value-gap', lines }
       },
-      list: () => bands.map((b) => ({ id: b.id, price: b.target })),
+      list: () => bands.map((b) => ({ id: b.id, price: b.target, approximate: b.approximate })),
       select: (id) => {
         const band = bands.find((b) => b.id === id)
         const gap = band && gaps.get(band.gapId)

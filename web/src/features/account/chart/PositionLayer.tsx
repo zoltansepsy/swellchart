@@ -9,6 +9,7 @@ import type { MarginMode } from '@/lib/account'
 import type { Instrument } from '@/lib/market'
 import {
   describePositionHit,
+  estimated,
   parsePositionHit,
   positionLevels,
   positionSummary,
@@ -68,7 +69,12 @@ function PositionOverlay({
         const warnings = positionWarnings(p, hit.part, options)
         return name ? { name, term: TERM[hit.part], lines, warnings } : null
       },
-      list: () => levels,
+      list: () =>
+        levels.map(({ id, price }) => ({
+          id,
+          price,
+          approximate: parsePositionHit(id)?.part === 'liq' && estimated(options.marginMode),
+        })),
     }),
     [positions, options, levels, controller],
   )

@@ -143,6 +143,14 @@ describe('ChartMarks', () => {
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
   })
 
+  it('lists the distance without a sign, and ≈ before a converted price', async () => {
+    const price = (p: number) => [{ id: 'gap:1', price: p, approximate: true }]
+    const { chart } = mount({ ...gap, list: () => price(chart.controller.lastClose! * 1.02) })
+    fireEvent.click(screen.getByRole('button', { name: 'What is on the chart now' }))
+    const list = await screen.findByRole('dialog')
+    expect(list).toHaveTextContent(/Level ≈ [\d,.]+ · 2\.0% above the price/)
+  })
+
   it('says how many labels had no room, and opens the list from there', async () => {
     const { chart } = mount()
     const { labels } = chart.controller

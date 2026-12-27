@@ -86,10 +86,19 @@ export function PlanOverlay({
       },
       select: reopen,
       list: () => [
-        ...drawing.levels,
+        // ≈ as on the chart: spot equivalents, and the liquidation, which is an estimate.
+        ...drawing.levels.map(({ id, price }) => ({
+          id,
+          price,
+          approximate: drawing.approximate || parsePlanHit(id)?.part === 'liq',
+        })),
         ...drawing.bands
           .filter((band) => band.kind === 'zone')
-          .map((band) => ({ id: band.id, price: (band.low + band.high) / 2 })),
+          .map((band) => ({
+            id: band.id,
+            price: (band.low + band.high) / 2,
+            approximate: drawing.approximate,
+          })),
       ],
     }),
     [plan, series, drawing, controller, decimals],

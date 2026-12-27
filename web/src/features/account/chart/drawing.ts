@@ -44,7 +44,7 @@ export function groupExits(
 }
 
 /** Cross and portfolio margin: the liquidation price moves with the rest of the account. */
-const estimated = (mode: MarginMode | null) => mode === 'cross' || mode === 'portfolio'
+export const estimated = (mode: MarginMode | null) => mode === 'cross' || mode === 'portfolio'
 
 /** In hedge mode both sides can be open, so every label names its side. */
 const hedged = (p: ChartPosition) => p.position_idx !== 0

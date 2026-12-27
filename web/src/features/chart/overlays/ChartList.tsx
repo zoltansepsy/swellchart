@@ -69,9 +69,9 @@ export default function ChartList({ sources, onClose, onChoose }: Props) {
                   {row.price !== null && (
                     <span className="price text-xs text-muted-foreground">
                       <Said>
-                        {`Level ${formatPrice(row.price, decimals)}${
+                        {`Level ${row.approximate ? '≈ ' : ''}${formatPrice(row.price, decimals)}${
                           last
-                            ? ` · ${formatPct(Math.abs(row.price / last - 1) * 100, 1)} ${
+                            ? ` · ${formatPct(Math.abs(row.price / last - 1) * 100, 1).replace(/^\+/, '')} ${
                                 row.price >= last ? 'above' : 'below'
                               } the price`
                             : ''

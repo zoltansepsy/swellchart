@@ -27,6 +27,8 @@ export interface ListedMark {
   id: string
   /** Where it is, for the order of the list and the distance; null: not at a price. */
   price: number | null
+  /** The price is converted or estimated: "≈" before it, as on the chart. */
+  approximate?: boolean
 }
 
 export interface MarkSource {
