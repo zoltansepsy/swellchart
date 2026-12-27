@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from 'react'
+
 import { useLayout } from '@/app/layout'
 import { BottomSheet } from '@/components/BottomSheet'
 import { Said } from '@/components/Said'
@@ -26,6 +28,11 @@ export default function ChartList({ sources, focus, onClose, onChoose }: Props) 
   const { controller, chart, decimals } = useChart()
   const phone = useLayout().mode === 'phone'
   const last = controller.lastClose
+  const dropped = useSyncExternalStore(
+    controller.labels.subscribe,
+    () => controller.labels.droppedLabels,
+  )
+  const unnamed = new Set(dropped.map((label) => label.id))
 
   const groups = MARK_GROUPS.map((group) => {
     const seen = new Set<string>()
@@ -75,6 +82,9 @@ export default function ChartList({ sources, focus, onClose, onChoose }: Props) 
                   <span className="text-sm">
                     <Said>{row.name}</Said>
                   </span>
+                  {unnamed.has(row.id) && (
+                    <span className="text-xs text-muted-foreground">No room on the chart</span>
+                  )}
                   {row.price !== null && (
                     <span className="price text-xs text-muted-foreground">
                       <Said>

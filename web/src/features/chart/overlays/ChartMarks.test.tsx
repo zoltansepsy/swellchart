@@ -167,6 +167,29 @@ describe('ChartMarks', () => {
     )
   })
 
+  it('marks the entry whose name has no room on the chart', async () => {
+    const { chart } = mount()
+    const { controller } = chart
+    // Far more names at one price than a pane holds: the real layout leaves some out.
+    const spots = Array.from({ length: 3 }, (_, i) => ({
+      id: i === 0 ? 'gap:1' : `other:${i}`,
+      text: 'A name',
+      tone: 'gap-cme' as const,
+      rank: 20 - i,
+      // One place for all three: the best ranked takes it.
+      places: () => [{ x: 100, y: 100 }],
+    }))
+    controller.labels.setSpots('gaps', spots)
+    await act(async () => {})
+    act(() => controller.labels.updateAllViews())
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: 'What is on the chart now' }))
+    const list = await screen.findByRole('dialog')
+    expect(within(list).getByRole('button', { name: /CME gap/ })).toHaveTextContent(
+      'No room on the chart',
+    )
+  })
+
   it('says how many labels had no room, and opens the list from there', async () => {
     const { chart } = mount()
     const { labels } = chart.controller
