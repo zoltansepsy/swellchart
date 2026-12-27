@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { PlanSizeHint } from '@/features/trend/PlanSizeHint'
-import { PlanTrendNote } from '@/features/trend/PlanTrendNote'
+import { PlanWarnings } from '@/features/plans/PlanWarnings'
 import type { Plan } from '@/lib/plans'
 import type { TrendFilter, TrendHistory } from '@/lib/trendFilter'
 import { fakeApi } from '@/test/fakeApi'
@@ -22,7 +22,7 @@ function show(plan: Plan, { state = trendStates.up, history = flatWhenPlanned }:
         seedTrendHistory(c, history)
       }}
     >
-      <PlanTrendNote plan={plan} />
+      <PlanWarnings plan={plan} />
       <PlanSizeHint plan={plan} />
     </Providers>,
   )
@@ -32,14 +32,14 @@ interface Seed {
   history?: TrendHistory
 }
 
-const line = () => screen.queryByText('Against the trend filter:')
+const line = () => screen.queryByText('Against the trend filter.')
 const hint = () => screen.queryByText(/Trend filter size limit now/)
 
-describe('PlanTrendNote', () => {
+describe('the trend filter warning', () => {
   it('warns on a long plan made on a day the filter is flat, without saying what it showed', () => {
     show(fixturePlan())
     expect(line()!.parentElement).toHaveTextContent(
-      'Against the trend filter: it is flat for the day this plan was made, which means stand aside on the long side. The plan and its size are unchanged.',
+      'Against the trend filter. It is flat for the day this plan was made, which means stand aside on the long side. The plan and its size are unchanged.',
     )
   })
 

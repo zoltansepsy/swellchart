@@ -59,7 +59,7 @@ for (const viewport of SIZES) {
     test(`${story} at ${viewport}, ${theme}`, async ({ page }) => {
       await page.setViewportSize(VIEWPORTS[viewport])
       await openStory(page, story, { theme })
-      await page.getByText('Against the trend filter:').waitFor()
+      await page.getByText('Against the trend filter.').waitFor()
       await expect(page).toHaveScreenshot(shotName(story, viewport, theme), { fullPage: true })
     })
   }

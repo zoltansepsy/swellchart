@@ -30,15 +30,15 @@ export function PlansEmpty({
       <EmptyState
         compact={compact}
         icon={ListChecks}
-        title={note?.title ?? 'Add your account equity to get trade plans'}
+        title={note?.title ?? 'How much money is in your trading account?'}
         action={
           <Button asChild variant="outline" size="sm">
-            <Link to={note?.href ?? '/settings/risk'}>{note?.link ?? 'Settings › Risk'}</Link>
+            <Link to={note?.href ?? '/settings/risk'}>{note?.link ?? 'Enter it in Settings'}</Link>
           </Button>
         }
       >
         {note?.text ??
-          'Plans are sized from your equity, and are made only for members who follow BTCUSDT on Binance spot or the Bybit perpetual.'}
+          'The app sizes each plan so that a stop costs only what you allow. It needs your account size for that. Plans are made only for members who follow BTCUSDT on Binance spot or the Bybit perpetual.'}
       </EmptyState>
     )
   }
@@ -63,7 +63,7 @@ export function PlansEmpty({
 function NoOpenPlans({ compact }: { compact?: boolean }) {
   const why = useWhyNoPlans()
   if (why.kind === 'loading') {
-    return <EmptyState compact={compact} icon={ListChecks} title="No trade plans yet" />
+    return <EmptyState compact={compact} icon={ListChecks} title={NONE} />
   }
   const { title, text, to, link } = emptyText(why)
   return (
@@ -82,15 +82,16 @@ function NoOpenPlans({ compact }: { compact?: boolean }) {
   )
 }
 
+const NONE = 'No trade plans right now'
 const percent = (share: number) => `${clean(share * 100)}%`
-const FILTERS = { to: '/settings/filters', link: 'Settings › Plan filters' }
+const FILTERS = { to: '/settings/filters', link: 'See your filters' }
 const INSTRUMENTS = { to: '/settings/instruments', link: 'Followed instruments' }
 
 function emptyText(why: Exclude<WhyNoPlans, { kind: 'loading' }>) {
   switch (why.kind) {
     case 'unknown':
       return {
-        title: 'No trade plans yet',
+        title: NONE,
         text: 'Plans appear when a wave count on the BTC spot series sets up a trade that passes your filters. Follow BTCUSDT on Binance spot or the Bybit perpetual to get them.',
         ...INSTRUMENTS,
       }
@@ -102,29 +103,30 @@ function emptyText(why: Exclude<WhyNoPlans, { kind: 'loading' }>) {
       }
     case 'general':
       return {
-        title: 'No trade plans yet',
-        text: 'Plans appear when a wave count on the BTC spot series sets up a trade that passes your filters.',
+        title: NONE,
+        text: 'A plan appears when a count offers a trade that passes your filters. Few do, so weeks can pass. Doing nothing is a normal result.',
         ...FILTERS,
       }
     case 'likelihood': {
       // Rounded down, so it never reads as equal to the minimum.
       const best = Math.floor(why.best * 1000 + 1e-9) / 10
       return {
-        title: 'Your minimum likelihood is above every current count',
-        text: `You ask for at least ${percent(why.minimum)}. The highest current count has ${best}%. Up to ${why.stored} counts on a timeframe share 100%, so few have more than 15%.`,
+        title: 'Your filter lets nothing through',
+        text: `You ask for a share of the ranking of at least ${percent(why.minimum)}. The highest current count has ${best}%. Up to ${why.stored} counts of one candle length share 100%, so few have more than 15%.`,
         ...FILTERS,
+        link: 'Change the filter',
       }
     }
     case 'waiting': {
-      const likelihood = `at least ${percent(why.minimum)} relative likelihood`
+      const likelihood = `a share of the ranking of at least ${percent(why.minimum)}`
       const reward = `a first target at least ${why.rewardToRisk}× as far as the stop after costs`
       const filters =
         why.opposing === null
           ? `${likelihood} and ${reward}`
-          : `${likelihood}, ${reward}, and no more than ${percent(why.opposing)} of the next higher timeframe’s likelihood pointing the other way`
+          : `${likelihood}, ${reward}, and no more than ${percent(why.opposing)} of the next longer candles’ ranking pointing the other way`
       return {
-        title: 'No trade plans yet',
-        text: `A plan appears when a BTC wave count offers a trade that passes your filters: ${filters}. Few do, so weeks can pass without a plan.`,
+        title: NONE,
+        text: `A plan appears when a BTC wave count offers a trade that passes your filters: ${filters}. Few do, so weeks can pass without a plan. Doing nothing is a normal result.`,
         ...FILTERS,
       }
     }

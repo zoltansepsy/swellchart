@@ -26,7 +26,7 @@ describe('PositionChip', () => {
   it('names the position on another chart of its coin, and leads to it', async () => {
     mount('BTCUSDT@binance-spot', one)
     const chip = await screen.findByRole('button', {
-      name: 'Bybit perpetual: long 0.12 BTC @ 101,250.0. Show it on its chart',
+      name: 'Bybit perpetual: long 0.12 BTC at 101,250.0. Show it on its chart',
     })
     await userEvent.click(chip)
     expect(useUi.getState().instrument).toBe('BTCUSDT@bybit-perp')

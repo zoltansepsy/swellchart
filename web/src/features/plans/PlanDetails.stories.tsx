@@ -72,6 +72,10 @@ export const Short = meta.story({ render: () => <Frame plan={fixtureShortPlan()}
 export const Taken = meta.story({ render: () => <Frame plan={fixtureTakenPlan()} /> })
 export const Closed = meta.story({ render: () => <Frame plan={fixtureClosedPlan()} /> })
 export const Expired = meta.story({ render: () => <Frame plan={fixtureExpiredPlan()} /> })
+/** An ended plan keeps what was said when it was made, without an alarm. */
+export const EndedWithWarnings = meta.story({
+  render: () => <Frame plan={fixtureExpiredPlan({ warnings: fixtureShortPlan().warnings })} />,
+})
 export const JournalForm = meta.story({
   render: () => <Frame plan={fixturePlan()} form />,
   play: async ({ canvas, userEvent }) => {

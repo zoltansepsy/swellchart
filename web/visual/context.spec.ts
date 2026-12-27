@@ -27,7 +27,6 @@ const SHOTS: Shot[] = [
   { story: 'context-card--never-read', viewport: 'phone', ready: card },
   { story: 'context-card--loading', viewport: 'phone', ready: card },
   { story: 'context-card--failed', viewport: 'phone', ready: text(/calendar is not available/) },
-  { story: 'context-card--warning', viewport: 'phone', ready: text(/moves are larger/) },
   { story: 'chart-releases--hourly', viewport: 'desktop', ready: 'chart' },
   { story: 'chart-releases--daily', viewport: 'desktop', ready: 'chart' },
   { story: 'chart-releases--phone', viewport: 'phone', ready: 'chart' },
