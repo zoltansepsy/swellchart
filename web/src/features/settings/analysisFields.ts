@@ -723,6 +723,19 @@ export const ANALYSIS_PAGES: FormPage[] = [
           },
         ],
       },
+      {
+        title: 'Total crypto market cap',
+        description:
+          'Samples of a public source, not traded prices. Nothing in the analysis reads them.',
+        fields: [
+          {
+            path: 'context.market_cap_enabled',
+            label: 'Collect every 5 minutes',
+            help: 'Data from CoinLore. What is not collected cannot be had later.',
+            kind: 'toggle',
+          },
+        ],
+      },
     ],
   },
   {

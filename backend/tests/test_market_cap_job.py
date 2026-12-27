@@ -1,0 +1,246 @@
+"""The market cap job (#142): one request a run, and what a failing source leaves behind. The
+answers are recorded ones; no test calls the source."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
+
+import httpx
+import pytest
+from apscheduler.schedulers.background import BackgroundScheduler
+from psycopg.errors import UndefinedTable
+
+from swellchart.domain import MarketCapError, Timeframe
+from swellchart.market_cap import source
+from swellchart.market_cap.job import MarketCapJob
+from swellchart.market_cap.model import SOURCE, SourceState
+from swellchart.market_cap.store import MemoryMarketCapStore
+from swellchart.settings import AnalysisSettings
+from swellchart.worker.market_cap_jobs import add_market_cap_job
+
+NOW = datetime(2027, 1, 13, 12, 0, tzinfo=UTC)
+# The shape of an answer, with rounded numbers.
+ANSWER = {
+    "coins_count": 15000,
+    "active_markets": 23000,
+    "total_mcap": 1788000000000.5,
+    "total_volume": 39000000000.1,
+    "btc_d": "55.60",
+    "eth_d": "10.95",
+    "mcap_change": "0.86",
+    "mcap_ath": 33248067879029.64,
+}
+
+
+class Site:
+    def __init__(self) -> None:
+        self.asked: list[httpx.Request] = []
+        self.status = 200
+        self.body = json.dumps([ANSWER]).encode()
+        self.broken: Exception | None = None
+        self.transport = httpx.MockTransport(self.handle)
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        self.asked.append(request)
+        if self.broken is not None:
+            raise self.broken
+        return httpx.Response(self.status, content=self.body)
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = NOW
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+def job(
+    store: MemoryMarketCapStore, site: Site, clock: Clock | None = None, *, enabled: bool = True
+) -> MarketCapJob:
+    settings = AnalysisSettings.from_overrides({"context": {"market_cap_enabled": enabled}})
+    return MarketCapJob(
+        store, transport=site.transport, settings=lambda: settings, clock=clock or Clock()
+    )
+
+
+def state_of(store: MemoryMarketCapStore) -> SourceState:
+    state = store.state(SOURCE)
+    assert state is not None
+    return state
+
+
+def test_a_good_answer_is_stored_with_one_request_that_names_nobody() -> None:
+    store, site = MemoryMarketCapStore(), Site()
+    job(store, site).run()
+    stored = store.last(SOURCE)
+    assert stored is not None
+    assert (stored.ts, stored.total_usd) == (NOW, 1788000000000.5)
+    assert (stored.btc_percent, stored.eth_percent) == (55.6, 10.95)
+    assert state_of(store).error is None
+    [request] = site.asked
+    assert str(request.url) == "https://api.coinlore.net/api/global/"
+    assert request.headers["User-Agent"] == "market-data/1.0"
+    assert not {"from", "referer", "authorization", "cookie"} & set(request.headers)
+
+
+def test_switched_off_nothing_is_asked() -> None:
+    store, site = MemoryMarketCapStore(), Site()
+    job(store, site, enabled=False).run()
+    assert site.asked == []
+    assert store.state(SOURCE) is None
+
+
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [
+        (403, MarketCapError.REFUSED),
+        (429, MarketCapError.UNREACHABLE),
+        (503, MarketCapError.UNREACHABLE),
+        (404, MarketCapError.CHANGED),
+        (302, MarketCapError.CHANGED),
+    ],
+)
+def test_a_failing_status(status: int, error: MarketCapError) -> None:
+    store, site = MemoryMarketCapStore(), Site()
+    site.status = status
+    job(store, site).run()
+    assert state_of(store).error is error
+    assert store.last(SOURCE) is None
+    assert len(site.asked) == 1  # no retry
+
+
+def test_an_unreachable_source() -> None:
+    store, site = MemoryMarketCapStore(), Site()
+    site.broken = httpx.ConnectError("no")
+    job(store, site).run()
+    assert state_of(store).error is MarketCapError.UNREACHABLE
+
+
+def test_a_slow_answer_is_given_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def slow(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(5)
+        return httpx.Response(200)
+
+    monkeypatch.setattr(source, "DEADLINE", 0.05)
+    store, site = MemoryMarketCapStore(), Site()
+    site.transport = httpx.MockTransport(slow)
+    job(store, site).run()
+    assert state_of(store).error is MarketCapError.UNREACHABLE
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"<html>",
+        b"[]",
+        b"{}",
+        b"null",
+        b'[{"total_mcap": 1.8e12}]',
+        json.dumps([{**ANSWER, "btc_d": None}]).encode(),
+        json.dumps([{**ANSWER, "total_mcap": "much"}]).encode(),
+        b"x" * 200_000,
+    ],
+)
+def test_a_changed_format(body: bytes) -> None:
+    store, site = MemoryMarketCapStore(), Site()
+    site.body = body
+    job(store, site).run()
+    assert state_of(store).error is MarketCapError.CHANGED
+    assert store.last(SOURCE) is None
+
+
+def test_an_absurd_value_is_not_stored_and_leaves_the_stored_one(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    store, site, clock = MemoryMarketCapStore(), Site(), Clock()
+    run = job(store, site, clock)
+    run.run()
+    site.body = json.dumps([{**ANSWER, "total_mcap": 3.3e16}]).encode()
+    for _ in range(2):
+        clock.now += timedelta(minutes=5)
+        run.run()
+    state = state_of(store)
+    assert (state.error, state.read_at) == (MarketCapError.ABSURD, NOW)
+    assert store.first_ts(SOURCE) == NOW
+    stored = store.last(SOURCE)
+    assert stored is not None
+    assert stored.ts == NOW
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1  # once for each new kind of failure
+
+
+def test_a_held_jump_survives_a_restart() -> None:
+    store, site, clock = MemoryMarketCapStore(), Site(), Clock()
+
+    def read(total: float) -> None:
+        site.body = json.dumps([{**ANSWER, "total_mcap": total}]).encode()
+        job(store, site, clock).run()  # a new job each time: a restarted worker
+        clock.now += timedelta(minutes=5)
+
+    for total in (1.8e12, 2.2e12, 2.21e12):
+        read(total)
+    stored = store.last(SOURCE)
+    assert stored is not None
+    assert stored.total_usd == 1.8e12
+    read(2.22e12)
+    periods = store.periods(SOURCE, Timeframe.H1, start=None, end=None, limit=10)
+    assert [p.samples for p in periods] == [4]
+    assert periods[0].total_usd == 2.22e12
+    assert state_of(store).memory.held == ()
+
+
+class NoTables(MemoryMarketCapStore):
+    """As before the migration."""
+
+    missing = True
+
+    def state(self, *args: object) -> SourceState | None:
+        if self.missing:
+            raise UndefinedTable("relation does not exist")
+        return super().state(SOURCE)
+
+
+def scheduled(store: MemoryMarketCapStore, site: Site) -> tuple[BackgroundScheduler, list[object]]:
+    scheduler = BackgroundScheduler(timezone="UTC")
+    add_market_cap_job(
+        scheduler, store=store, transport=site.transport, settings=AnalysisSettings, clock=Clock()
+    )
+    return scheduler, [j.func for j in scheduler.get_jobs()]
+
+
+def test_the_job_runs_every_five_minutes_without_overlap_or_catch_up() -> None:
+    scheduler, funcs = scheduled(MemoryMarketCapStore(), Site())
+    [added] = scheduler.get_jobs()
+    assert added.id == "market_cap"
+    assert str(added.trigger) == "cron[minute='*/5', second='20']"
+    assert len(funcs) == 1
+    scheduler.start(paused=True)
+    try:
+        [added] = scheduler.get_jobs()
+        assert (added.max_instances, added.coalesce, added.misfire_grace_time) == (1, True, 60)
+    finally:
+        scheduler.shutdown(wait=False)
+
+
+def test_before_the_migration_it_says_so_once_and_asks_nobody(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    store, site = NoTables(), Site()
+    scheduler, _ = scheduled(store, site)
+    [added] = scheduler.get_jobs()
+    added.func()
+    added.func()
+    assert site.asked == []
+    errors: Sequence[logging.LogRecord] = [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert [r.getMessage() for r in errors] == [
+        "market cap: its tables are missing; apply the market cap migration"
+    ]
+    store.missing = False
+    added.func()
+    assert len(site.asked) == 1
+    assert store.last(SOURCE) is not None
