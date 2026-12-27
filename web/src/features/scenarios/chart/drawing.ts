@@ -126,6 +126,19 @@ function levelStart(s: Scenario): { time: UTCTimestamp; price: number } | null {
   return { time: toTime(w.start.ts), price: w.start.price }
 }
 
+/**
+ * A target area's two edges, the near one first: the edge nearer where the count's levels begin,
+ * which the price gets to first. The snapshot fixes it, so it never moves on a tick. The name on
+ * the chart, the legend and the card all give this one, as the plan card does.
+ */
+function edges(zone: readonly [number, number], origin: number | undefined): [number, number] {
+  const low = Math.min(...zone)
+  const high = Math.max(...zone)
+  return origin === undefined || Math.abs(low - origin) <= Math.abs(high - origin)
+    ? [low, high]
+    : [high, low]
+}
+
 export function buildDrawing(
   shown: readonly Scenario[],
   highlighted: Scenario | null,
@@ -183,8 +196,7 @@ export function buildDrawing(
         tone: 'target',
         fillAlpha: 0.1,
       })
-      // The edge nearer the wave's start: the snapshot fixes it, so the name never moves on a tick.
-      const near = Math.abs(low - origin.price) <= Math.abs(high - origin.price) ? low : high
+      const [near] = edges(t.zone, origin.price)
       levels.push({
         id,
         kind: 'count',
@@ -223,14 +235,13 @@ export function liveEnds(
   return out
 }
 
-/** The target nearest to `ref`, as a readout level at its near edge. */
+/** The target whose near edge is nearest to `ref`, as a readout level at that edge. */
 export function nearestTarget(s: Scenario, ref: number): ReadoutLevel | null {
   let best: { level: ReadoutLevel; gap: number } | null = null
   const targets = s.targets.slice(0, MAX_TARGETS)
+  const origin = levelStart(s)?.price
   for (let i = 0; i < targets.length; i++) {
-    const low = Math.min(...targets[i]!.zone)
-    const high = Math.max(...targets[i]!.zone)
-    const price = ref < low ? low : ref > high ? high : ref
+    const [price] = edges(targets[i]!.zone, origin)
     const gap = Math.abs(price - ref)
     if (!best || gap < best.gap) best = { level: { price, label: targetName(i + 1) }, gap }
   }
@@ -250,9 +261,10 @@ export function summarySentence(
     hasLevel(s.invalidation.price)
       ? `Invalidation ${p(s.invalidation.price)} (${triggerWord(s.invalidation.trigger)}).`
       : `Invalidation: ${NO_LEVEL}.`,
-    ...s.targets
-      .slice(0, MAX_TARGETS)
-      .map((t, i) => `Target ${i + 1}: ${p(Math.min(...t.zone))} to ${p(Math.max(...t.zone))}.`),
+    ...s.targets.slice(0, MAX_TARGETS).map((t, i) => {
+      const [near, far] = edges(t.zone, levelStart(s)?.price)
+      return `Target ${i + 1}: from ${p(near)} to ${p(far)}.`
+    }),
   ]
   return parts.join(' ')
 }
@@ -313,15 +325,13 @@ export function describeObject(
   }
   const t = s.targets[n]
   if (!t) return null
-  const low = Math.min(...t.zone)
-  const high = Math.max(...t.zone)
+  const [near, far] = edges(t.zone, levelStart(s)?.price)
   const [, ...basis] = targetLabel(n, t.basis, s.degree).split(' · ')
-  // The distance is to the edge nearer the last close, as the readout measures it.
-  const nearEdge = lastClose === null || lastClose < low ? low : lastClose > high ? high : lastClose
   return [
     targetName(n + 1),
-    `${p(low)}–${p(high)}`,
+    `From ${p(near)} to ${p(far)}`,
     ...basis,
-    ...(lastClose !== null && nearEdge !== lastClose ? away(nearEdge) : []),
+    // To the edge named first; inside the area there is no distance to give.
+    ...(lastClose !== null && (lastClose - near) * (lastClose - far) > 0 ? away(near) : []),
   ]
 }

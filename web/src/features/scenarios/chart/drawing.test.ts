@@ -232,7 +232,7 @@ describe('texts', () => {
     ])
     expect(D(`scn|${first.scenario_id}|t0`)).toEqual([
       'Target 1',
-      expect.stringMatching(/^[\d,.]+–[\d,.]+$/),
+      expect.stringMatching(/^From [\d,.]+ to [\d,.]+$/),
       '(3) = 1.618 × (1)',
     ])
   })
@@ -271,21 +271,28 @@ describe('texts', () => {
       /^Wave count 1 of 5: impulse (up|down), wave 3 in progress, subwave 3 of 5\./,
     )
     expect(text).toMatch(/Invalidation [\d,.]+ \(trade through\)\./)
-    expect(text).toMatch(/Target 1: [\d,.]+ to [\d,.]+\./)
+    expect(text).toMatch(/Target 1: from [\d,.]+ to [\d,.]+\./)
     expect(text).not.toMatch(/[()]\d|\(3\)/)
     expect(summarySentence(null, 5, 2)).toBeNull()
   })
-  it('finds the nearest target and its near edge', () => {
+  it('finds the nearest target and gives the edge the chart names, wherever the price is', () => {
+    // Where the count's levels begin, from the drawing's own band.
+    const origin = buildDrawing([first], first).zones[0]!.from
+    const start = first.waves.find((w) => toTime(w.start.ts!) === origin)!.start.price!
+    const up = (n: number) => start + n
     const s: Scenario = {
       ...first,
       targets: [
-        { zone: [110, 120], basis: [], strength: 1, confluence: [] },
-        { zone: [150, 160], basis: [], strength: 1, confluence: [] },
+        { zone: [up(110), up(120)], basis: [], strength: 1, confluence: [] },
+        { zone: [up(150), up(160)], basis: [], strength: 1, confluence: [] },
       ],
     }
-    expect(nearestTarget(s, 100)).toEqual({ price: 110, label: 'Target 1' })
-    expect(nearestTarget(s, 140)).toEqual({ price: 150, label: 'Target 2' })
-    expect(nearestTarget(s, 115)).toEqual({ price: 115, label: 'Target 1' })
+    expect(nearestTarget(s, up(0))).toEqual({ price: up(110), label: 'Target 1' })
+    expect(nearestTarget(s, up(140))).toEqual({ price: up(150), label: 'Target 2' })
+    // Inside an area and past it, the same edge as the name on the chart.
+    expect(nearestTarget(s, up(115))).toEqual({ price: up(110), label: 'Target 1' })
+    const named = buildDrawing([s], s).levels.find((l) => l.id.endsWith('|t0'))!
+    expect(nearestTarget(s, up(125))!.price).toBe(named.price)
     expect(nearestTarget({ ...s, targets: [] }, 1)).toBeNull()
   })
   it('toTime reads an ISO string as seconds', () => {
