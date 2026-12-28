@@ -149,6 +149,7 @@ export class ChartController {
   private userCursorShown = false
   /** A user move (it carries `sourceEvent`) is waiting in the frame's coalesced crosshair event. */
   private pendingUser = false
+  private volumeTop = 0
   private hasOlder = true
   private hasData = false
   private dataKey: string | null = null
@@ -180,7 +181,8 @@ export class ChartController {
       },
       grid: { vertLines: { color: c.grid }, horzLines: { color: c.grid } },
       crosshair: this.crosshairOptions(c),
-      rightPriceScale: { borderColor: c.border },
+      // In a low pane the top number of a scale would be cut in half.
+      rightPriceScale: { borderColor: c.border, entireTextOnly: true },
       timeScale: {
         borderColor: c.border,
         rightOffset: RIGHT_OFFSET,
@@ -290,6 +292,7 @@ export class ChartController {
       updateAllViews: () => {
         this.applyTopMargin()
         this.fitVolume()
+        this.clearVolumeTitle()
       },
     })
     this.applyPaneVisibility()
@@ -525,6 +528,17 @@ export class ChartController {
     this.refreshSnapshots()
   }
 
+  /** The highest price of the loaded candles, and whether any of them is a spike. */
+  widest(): { high: number; spike: boolean } {
+    let high = 0
+    let spike = false
+    for (const bar of this.feed.data()) {
+      high = Math.max(high, bar.high)
+      spike ||= bar.spike
+    }
+    return { high, spike }
+  }
+
   /**
    * The legend's bottom edge in pixels, from the top of the chart. The price scale's top margin
    * follows it, so the newest candles are never under the legend (a phone's legend is up to four
@@ -543,8 +557,6 @@ export class ChartController {
     if (this.destroyed) return
     this.phoneScale = wanted !== null
     this.ownLevels = wanted ?? []
-    // In the low panes of a phone the top number of a scale was cut in half.
-    this.chart.applyOptions({ rightPriceScale: { entireTextOnly: this.phoneScale } })
     this.appliedTop = -1
     this.candles.applyOptions({
       autoscaleInfoProvider:
@@ -631,6 +643,18 @@ export class ChartController {
     const pane = panes[PANE.volume]
     pane?.setVisible(this.volumeShown)
     if (this.volumeShown) pane?.setHeight(48)
+  }
+
+  /** The volume pane's title stands in its top 20 px: no bar reaches into them. */
+  private clearVolumeTitle() {
+    if (this.destroyed) return
+    // `paneSize` throws for a pane that is not drawn yet.
+    const height = this.chart.panes()[PANE.volume]?.getHeight() ?? 0
+    if (height <= 0) return
+    const top = Math.min(0.6, Math.max(0.2, 20 / height))
+    if (Math.abs(top - this.volumeTop) < 0.005) return
+    this.volumeTop = top
+    this.volume.priceScale().applyOptions({ scaleMargins: { top, bottom: 0 } })
   }
 
   private applyTopMargin() {

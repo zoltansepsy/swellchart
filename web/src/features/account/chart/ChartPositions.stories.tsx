@@ -63,7 +63,7 @@ function Story({
         instrument={instrument}
         timeframe="1h"
         candles={candlesState(hourly)}
-        legendExtra={[{ owner: 'positions', node: <PositionChip instrument={instrument} /> }]}
+        above={<PositionChip instrument={instrument} />}
         overlays={
           <>
             <PositionLayer instrument={instrument} />

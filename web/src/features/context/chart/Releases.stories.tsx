@@ -1,11 +1,10 @@
 import { ChartView } from '@/features/chart/ChartView'
-import { ContextChip } from '@/features/context/chart/ContextChip'
 import { ReleaseLayer } from '@/features/context/chart/ReleaseLayer'
 import { queryKeys } from '@/lib/queryKeys'
 import { useUi } from '@/stores/ui'
 import { candlesState, fixtureBars } from '@/test/candles'
 import { ChartStory } from '@/test/ChartHarness'
-import { instruments, resetStores } from '@/test/fixtures'
+import { resetStores } from '@/test/fixtures'
 import { PhoneChartStory } from '@/test/PhoneChartStory'
 import { markedMarketContext } from '@/test/marketContextFixtures'
 import { Providers } from '@/test/Providers'
@@ -35,14 +34,7 @@ function Story({
         if (marked) c.setQueryData(queryKeys.marketContext, markedMarketContext)
       }}
     >
-      {phone ? (
-        <PhoneChartStory {...chart} />
-      ) : (
-        <ChartStory
-          {...chart}
-          legendExtra={[{ owner: 'context', node: <ContextChip instrument={instruments[0]!} /> }]}
-        />
-      )}
+      {phone ? <PhoneChartStory {...chart} /> : <ChartStory {...chart} />}
     </Providers>
   )
 }

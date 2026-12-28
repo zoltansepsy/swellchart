@@ -86,7 +86,6 @@ function ChartStory({
           candles={state(daily)}
           live={{ store, status: 'unavailable' }}
           panes={panes}
-          feedStale={false}
           overlays={
             <>
               {children}

@@ -4,6 +4,7 @@
  */
 import type { ChartPosition } from '@/features/account/queries'
 import { stampText } from '@/features/account/text'
+import { label } from '@/features/help/terms'
 import type { Conflict } from '@/lib/analysis'
 
 export interface Warning {
@@ -22,6 +23,8 @@ export interface WarningsInput {
   /** The last close stands past the invalid level of the count shown. */
   passed: { side: string; level: string } | null
   conflicts: readonly Conflict[]
+  /** In a replay: the candle lengths the chart's counts disagree with. */
+  replayDisagrees?: { with: readonly string[]; detail: string } | null
   market: readonly string[]
   calendar: string | null
   trend: { flat: boolean; limit: string; oldSince: string | null } | null
@@ -30,6 +33,9 @@ export interface WarningsInput {
   road: string | null
   elsewhere: string | null
 }
+
+/** "Market mood: tense". */
+export const moodText = (word: string) => `${label('market-mood')}: ${word.toLowerCase()}`
 
 function ownPosition(i: WarningsInput): Warning[] {
   const out: Warning[] = []
@@ -57,7 +63,7 @@ function ownPosition(i: WarningsInput): Warning[] {
   if (i.positions.length > 0 && !i.positionsDrawn) {
     out.push({
       text: 'Your position is not drawn',
-      detail: 'Its layer is switched off. Switch it on under Layers to see its levels.',
+      detail: 'Its layer is switched off, so its levels are not on the chart.',
     })
   }
   if (i.positions.length > 0 && i.readAt) {
@@ -110,9 +116,18 @@ export function phoneWarnings(i: WarningsInput): { warnings: Warning[]; notes: W
         ]
       : []),
     ...disagreements(i.conflicts),
-    ...i.market.map((text) => ({
-      text,
-      detail: 'A reading of the Bitcoin market that is not normal. Layers has the context card.',
+    ...(i.replayDisagrees
+      ? [
+          {
+            text: `Disagrees with ${i.replayDisagrees.with.join(', ')}`,
+            detail: i.replayDisagrees.detail,
+          },
+        ]
+      : []),
+    ...i.market.map((word) => ({
+      text: moodText(word),
+      detail:
+        'A reading of the Bitcoin market that is not normal. The Market mood card has the figures.',
     })),
     ...(i.calendar ? [{ text: i.calendar, detail: 'Prices can move fast around a release.' }] : []),
     ...(i.trend?.oldSince

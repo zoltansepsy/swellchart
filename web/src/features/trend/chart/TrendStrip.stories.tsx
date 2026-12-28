@@ -1,7 +1,7 @@
 import { ChartView } from '@/features/chart/ChartView'
 import { ReleaseLayer } from '@/features/context/chart/ReleaseLayer'
 import { TrendStripLayer } from '@/features/trend/chart/TrendStripLayer'
-import { ChartTrendBadge } from '@/features/trend/TrendBadge'
+import { TrendBadge } from '@/features/trend/TrendBadge'
 import { ChartStory } from '@/test/ChartHarness'
 import { candlesState, fixtureBars } from '@/test/candles'
 import { instruments, resetStores } from '@/test/fixtures'
@@ -38,7 +38,7 @@ function Story({ timeframe, releases }: { timeframe: keyof typeof BARS; releases
             <TrendStripLayer instrument={BTC} timeframe={timeframe} />
           </>
         }
-        legendExtra={[{ owner: 'trend', node: <ChartTrendBadge instrument={BTC} /> }]}
+        above={<TrendBadge />}
       />
     </Providers>
   )

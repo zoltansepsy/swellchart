@@ -253,11 +253,17 @@ export function liveEnds(
 }
 
 /** The target whose near edge is nearest to `ref`, as a readout level at that edge. */
-export function nearestTarget(s: Scenario, ref: number): ReadoutLevel | null {
+export function nearestTarget(
+  s: Scenario,
+  ref: number,
+  /** Targets price has been at, by place from 0: they are not the next one any more. */
+  reached: ReadonlySet<number> = new Set(),
+): ReadoutLevel | null {
   let best: { level: ReadoutLevel; gap: number } | null = null
   const targets = s.targets.slice(0, MAX_TARGETS)
   const origin = levelStart(s)?.price
   for (let i = 0; i < targets.length; i++) {
+    if (reached.has(i)) continue
     const [price] = edges(targets[i]!.zone, origin)
     const gap = Math.abs(price - ref)
     if (!best || gap < best.gap) best = { level: { price, label: targetName(i + 1) }, gap }

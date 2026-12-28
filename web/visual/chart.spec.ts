@@ -39,8 +39,6 @@ const SHOTS: Shot[] = [
   { story: 'chart-chartview--loading', viewports: BOTH, themes: ['dark'], noReady: true },
   { story: 'chart-chartview--empty', viewports: BOTH, themes: ['dark'] },
   { story: 'chart-chartview--error', viewports: BOTH, themes: ['dark'] },
-  { story: 'chart-chartview--loading-older', viewports: DESKTOP, themes: ['dark'] },
-  { story: 'chart-chartview--older-error', viewports: DESKTOP, themes: ['dark'] },
   { story: 'chart-label-layer--crowded', viewports: BOTH, themes: ['dark'] },
   { story: 'chart-label-layer--crowded', viewports: DESKTOP, themes: ['light'] },
   {

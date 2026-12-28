@@ -221,7 +221,6 @@ export const Waves = meta.story({
     <Providers seed={(c) => seedLastClose(c, { instrument: PERP.key, tf: '1d', bars: daily })}>
       {/* No legend, as on a phone, but not on the phone's scale: the label stays in its place. */}
       <ChartStory
-        bare
         instrument={PERP}
         timeframe="1d"
         candles={candlesState(daily)}

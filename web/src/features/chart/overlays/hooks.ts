@@ -53,7 +53,12 @@ export function usePanePrimitive<T extends IPanePrimitive & Colorable>(
  * same slot (a CME-gap and an FVG overlay both give 'gap'); the readout shows the nearest level. The provider is read through a
  * ref, so passing an inline function does not re-register on every render.
  */
-export function useReadoutSlot(slot: ReadoutSlot, provider: ReadoutProvider) {
+export function useReadoutSlot(
+  slot: ReadoutSlot,
+  provider: ReadoutProvider,
+  /** Changes when the answer does for the same price, so that the readers ask again. */
+  version = '',
+) {
   const { readoutSlots } = useChart()
   // Each caller is its own owner: unmounting removes only its own provider.
   const owner = useId()
@@ -65,7 +70,7 @@ export function useReadoutSlot(slot: ReadoutSlot, provider: ReadoutProvider) {
     const key = `${slot}:${owner}`
     readoutSlots.set(key, { slot, provider: (price) => ref.current(price) })
     return () => readoutSlots.delete(key)
-  }, [readoutSlots, slot, owner])
+  }, [readoutSlots, slot, owner, version])
 }
 
 /** Shows level labels while mounted; `owner` names the overlay. Memoise the array. */

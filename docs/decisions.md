@@ -3,6 +3,26 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-28 · Desktop and tablet chart: rows instead of the floating legend (#132)
+
+- **One source for the phone and the wider screens** (`useChartFacts`): the same price state, warnings in the same
+  order, the same level and target words. Two layouts, so a change of a rule is made once.
+- **Warnings are never counted or folded on wide screens;** the rows wrap and the chart gets a little lower. Notes
+  wrap too instead of “+N”: there are few of them.
+- **The reading line stays on the chart** (Pro form), with its place kept free. The nearest gap moved to its second
+  line, the only level the rows above do not already name.
+- **The likelihood bars are gone from the chips:** the chip says “Count 1 35%” and the row says it is a ranking.
+- **The context chip and the conflict button became warnings** with the same words as on the phone; a press shows
+  what they said, with “Show Market mood” on a tablet and “Open 4 charts” on a desktop.
+- **Candle length left the left rail and the tablet's header on the chart screen** and stands in the market row.
+  Layers stay in the rail until the Layers menu comes.
+- **“2 × 2” is now “4 charts”,** the term's name.
+- **Distances say which side:** “75% above the price” (the phone's narrow cells: “75% above”), and the pointer line
+  “above the invalid level”. The words “far below” and “far above” are gone.
+- **A grid chart's head keeps its height** whatever is under the pointer: the longest the lines can be lies unseen
+  under them.
+- **A replay has no “Whole count”:** the replayed chart cannot show it, and a stored press would move the live chart.
+
 ## 2026-12-28 · Sudden moves in the app (#140)
 
 - **Their own tab of the News screen** (the owner's choice over mixing them into the headlines): a move is not a

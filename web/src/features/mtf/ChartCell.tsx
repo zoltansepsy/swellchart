@@ -1,8 +1,11 @@
-import { type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 
 import { ChartView } from '@/features/chart/ChartView'
+import { olderState } from '@/features/chart/bar/older'
+import { CellReading } from '@/features/chart/bar/Reading'
 import type { CandlesState } from '@/features/chart/useCandles'
-import { CellBadges } from '@/features/mtf/CellBadges'
+import { CellHead } from '@/features/mtf/CellHead'
 import { CellSummaryLine } from '@/features/mtf/CellSummaryLine'
 import { cellSentence } from '@/features/mtf/cellSentence'
 import { CrosshairSyncLink } from '@/features/mtf/CrosshairSyncLink'
@@ -29,7 +32,6 @@ interface ChartCellViewProps {
   live: { store: LiveTailStore; status: LiveStatus }
   panes: Record<ChartPane, boolean>
   logScale?: boolean
-  feedStale: boolean
   main: boolean
   /** What this chart draws from the one summary; null: no counts (not analysed, or not loaded). */
   counts: CellCounts | null
@@ -40,8 +42,16 @@ interface ChartCellViewProps {
   /** Replay: the time and the step timeframe the label names. */
   replay: { time: number; stepTf: Timeframe } | null
   onMakeMain?: () => void
-  /** A phone's replay: the rows around it say what the legend does. */
-  rows?: ReactNode
+  /** A single replayed chart: the rows around it, in place of a head of its own. */
+  rows?: (state: CellState) => ReactNode
+  /** Also drawn from this chart: the grid's rows, from its main chart. */
+  extra?: (state: CellState) => ReactNode
+}
+
+/** What the rows read from the chart they belong to. */
+export interface CellState {
+  stream: LiveStatus
+  candles: CandlesState
 }
 
 /** One chart of the grid (or the replayed single chart): the chart, counts, links, badges. Props only. */
@@ -52,7 +62,6 @@ export function ChartCellView({
   live,
   panes,
   logScale,
-  feedStale,
   main,
   counts,
   analysed,
@@ -60,46 +69,57 @@ export function ChartCellView({
   replay,
   onMakeMain,
   rows,
+  extra,
 }: ChartCellViewProps) {
-  const badges: ReactNode = (
-    <CellBadges
-      tf={tf}
-      main={main}
-      counts={counts}
-      replayTime={replay?.time ?? null}
-      onMakeMain={onMakeMain}
-    />
-  )
+  const [head, setHead] = useState<HTMLDivElement | null>(null)
+  const own = rows === undefined
+  const state = { stream: live.status, candles }
   return (
-    <ChartView
-      instrument={instrument}
-      timeframe={tf}
-      candles={candles}
-      live={live}
-      panes={panes}
-      logScale={logScale}
-      quiet={!main}
-      feedStale={feedStale}
-      replay={replay ? { label: replayLabel(replay.time, replay.stepTf) } : undefined}
-      legendExtra={[{ owner: 'cell', node: badges }]}
-      bare={rows !== undefined}
-      overlays={
-        <>
-          {rows}
-          {counts && (
-            <ScenarioLayer
-              shown={counts.shown}
-              highlighted={counts.highlighted}
-              total={counts.total}
-              hidePassed={rows !== undefined}
-            />
-          )}
-          {syncId && <CrosshairSyncLink id={syncId} />}
-          {replay && <ReplayFollow rebased={candles.history} />}
-          <CellSummaryLine text={analysed ? cellSentence(tf, counts) : null} />
-        </>
-      }
-    />
+    <div className="flex size-full flex-col">
+      {own && (
+        <CellHead
+          tf={tf}
+          main={main}
+          counts={counts}
+          replayTime={replay?.time ?? null}
+          onMakeMain={onMakeMain}
+          reading={setHead}
+          older={olderState(candles).older}
+          onRetryOlder={olderState(candles).retry}
+          stream={live.status}
+        />
+      )}
+      <div className="relative min-h-0 flex-1">
+        <ChartView
+          instrument={instrument}
+          timeframe={tf}
+          candles={candles}
+          live={live}
+          panes={panes}
+          logScale={logScale}
+          quiet={!main}
+          replay={replay ? { label: replayLabel(replay.time, replay.stepTf) } : undefined}
+          overlays={
+            <>
+              {rows?.(state)}
+              {extra?.(state)}
+              {head && createPortal(<CellReading />, head)}
+              {counts && (
+                <ScenarioLayer
+                  shown={counts.shown}
+                  highlighted={counts.highlighted}
+                  total={counts.total}
+                  hidePassed
+                />
+              )}
+              {syncId && <CrosshairSyncLink id={syncId} />}
+              {replay && <ReplayFollow rebased={candles.history} />}
+              <CellSummaryLine text={analysed ? cellSentence(tf, counts) : null} />
+            </>
+          }
+        />
+      </div>
+    </div>
   )
 }
 
@@ -114,7 +134,8 @@ interface ChartCellProps {
   analysed: boolean
   syncId: string | null
   onMakeMain?: () => void
-  rows?: ReactNode
+  rows?: (state: CellState) => ReactNode
+  extra?: (state: CellState) => ReactNode
 }
 
 /** A grid cell's data: its own candles (cut at the replay time) and stream, then `ChartCellView`. */
@@ -137,7 +158,6 @@ export function ChartCell({ instrument, replayTime, stepTf, ...rest }: ChartCell
       live={replayTime === null ? stream : NO_LIVE}
       panes={panes}
       logScale={logScale}
-      feedStale={replayTime === null && instrument.feed_status === 'stale'}
       replay={replayTime === null ? null : { time: replayTime, stepTf }}
     />
   )

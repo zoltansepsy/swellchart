@@ -1,9 +1,13 @@
 import { useMemo, type ReactNode } from 'react'
 
+import { DesktopLayout } from '@/features/chart/bar/DesktopLayout'
+import { DesktopRows } from '@/features/chart/bar/DesktopRows'
 import { ChartCell } from '@/features/mtf/ChartCell'
 import { CrosshairHubContext, createCrosshairHub } from '@/features/mtf/crosshairSync'
 import { GridHeader } from '@/features/mtf/GridHeader'
+import { modelScenarios } from '@/features/mtf/modelScenarios'
 import { ReplayBar } from '@/features/mtf/replay/ReplayBar'
+import { replayLabel } from '@/features/mtf/replay/text'
 import { useReplay } from '@/features/mtf/replay/replayStore'
 import { ChartSkeleton } from '@/components/Skeletons'
 import { useMainScenarioOrder, useMtfModel } from '@/features/mtf/useMtfModel'
@@ -54,48 +58,72 @@ export function MultiTimeframeGrid({ instrument }: { instrument: Instrument }) {
   const analysed = model.summary?.analysed ?? false
   return (
     <CrosshairHubContext.Provider value={hub}>
-      <MultiTimeframeGridView
-        header={
-          <GridHeader
-            summary={model.summary}
-            status={model.status}
-            showScenarios={model.showScenarios}
-            onRetry={model.retry}
-            onShow={(id) => useUi.getState().select({ kind: 'scenario', id })}
-            focusNote={model.focusNote}
-            replayActive={model.replayActive}
-            onReplay={() => useReplay.getState().start(instrument.key, Date.now() / 1000)}
-            onSingle={() => setChartLayout('single')}
+      <DesktopLayout
+        grid
+        chart={(slots) => (
+          <MultiTimeframeGridView
+            header={
+              <GridHeader
+                summary={model.summary}
+                status={model.status}
+                showScenarios={model.showScenarios}
+                onRetry={model.retry}
+                onShow={(id) => useUi.getState().select({ kind: 'scenario', id })}
+                focusNote={model.focusNote}
+                replayActive={model.replayActive}
+                onReplay={() => useReplay.getState().start(instrument.key, Date.now() / 1000)}
+                onSingle={() => setChartLayout('single')}
+              />
+            }
+            cells={model.tfs.map((tf) =>
+              waiting ? (
+                <ChartSkeleton key={tf} label="replay" />
+              ) : (
+                <ChartCell
+                  key={tf}
+                  instrument={instrument}
+                  tf={tf}
+                  main={tf === model.main}
+                  replayTime={model.time}
+                  stepTf={model.stepTf}
+                  counts={model.counts(tf)}
+                  analysed={analysed}
+                  syncId={tf}
+                  onMakeMain={() => setTimeframe(tf)}
+                  extra={
+                    tf === model.main
+                      ? ({ stream, candles }) => (
+                          <DesktopRows
+                            grid
+                            slots={slots}
+                            instrument={instrument}
+                            stream={stream}
+                            loading={candles.status === 'pending'}
+                            scenarios={modelScenarios(model, mainCounts)}
+                            replay={
+                              model.replayActive && model.time !== null
+                                ? replayLabel(model.time, model.stepTf)
+                                : null
+                            }
+                          />
+                        )
+                      : undefined
+                  }
+                />
+              ),
+            )}
+            footer={
+              model.replayActive && (
+                <ReplayBar
+                  domain={model.domain}
+                  stepTf={model.stepTf}
+                  note={model.focusNote}
+                  prefetch={model.prefetch}
+                />
+              )
+            }
           />
-        }
-        cells={model.tfs.map((tf) =>
-          waiting ? (
-            <ChartSkeleton key={tf} label="replay" />
-          ) : (
-            <ChartCell
-              key={tf}
-              instrument={instrument}
-              tf={tf}
-              main={tf === model.main}
-              replayTime={model.time}
-              stepTf={model.stepTf}
-              counts={model.counts(tf)}
-              analysed={analysed}
-              syncId={tf}
-              onMakeMain={() => setTimeframe(tf)}
-            />
-          ),
         )}
-        footer={
-          model.replayActive && (
-            <ReplayBar
-              domain={model.domain}
-              stepTf={model.stepTf}
-              note={model.focusNote}
-              prefetch={model.prefetch}
-            />
-          )
-        }
       />
     </CrosshairHubContext.Provider>
   )

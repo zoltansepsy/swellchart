@@ -104,6 +104,7 @@ export const DesktopPanelsOpen = meta.story({
 })
 
 export const Tablet = meta.story({
+  tags: ['desktop-only'],
   beforeEach: seed(() => useUi.getState().setSidePanel('watchlist')),
   render: () => <Shell layout={TABLET} />,
 })
@@ -127,6 +128,6 @@ export const PhoneLandscape = meta.story({ render: () => <Shell layout={LANDSCAP
 
 export const CopilotOpen = meta.story({ ...copilot(DESKTOP), tags: ['desktop-only'] })
 
-export const CopilotOpenTablet = meta.story(copilot(TABLET))
+export const CopilotOpenTablet = meta.story({ ...copilot(TABLET), tags: ['desktop-only'] })
 
 export const CopilotOpenPhone = meta.story(copilot(PHONE))

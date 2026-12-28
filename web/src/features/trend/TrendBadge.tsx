@@ -1,10 +1,8 @@
 import { Gauge } from 'lucide-react'
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { baseSymbol } from '@/features/gaps/chart/markets'
 import { useTrendFilter } from '@/features/trend/api'
 import { badgeText, explanation, limitText, utcDay } from '@/features/trend/text'
-import type { Instrument } from '@/lib/market'
 import type { TrendFilter, TrendState } from '@/lib/trendFilter'
 import { cn } from '@/lib/utils'
 
@@ -72,9 +70,4 @@ export function TrendBadge() {
       </PopoverContent>
     </Popover>
   )
-}
-
-/** The badge in a chart's legend, on Bitcoin charts only. */
-export function ChartTrendBadge({ instrument }: { instrument: Instrument }) {
-  return baseSymbol(instrument.symbol) === 'BTC' ? <TrendBadge /> : null
 }

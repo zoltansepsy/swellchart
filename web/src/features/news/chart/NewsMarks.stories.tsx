@@ -60,7 +60,6 @@ function Story({
       instrument={BTC}
       timeframe={timeframe}
       candles={candlesState(BARS[timeframe], { key: `${BTC.key}|${timeframe}` })}
-      bare={phone}
       fill={phone}
       overlays={
         <>

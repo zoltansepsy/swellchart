@@ -22,6 +22,12 @@ export const READOUT_SLOTS: readonly ReadoutSlot[] = ['invalidation', 'target', 
 export interface ReadoutLevel {
   price: number
   label?: string
+  /** Said instead of the distance, such as "already reached". */
+  note?: string
+  /** The level is broken: the whole of it is a warning. */
+  warn?: boolean
+  /** Said instead of name and price. */
+  text?: string
 }
 
 /** One registered provider: several overlays can fill the same slot. */

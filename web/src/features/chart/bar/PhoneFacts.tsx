@@ -4,16 +4,18 @@ import { useStore } from 'zustand'
 
 import { LivePrice } from '@/components/LivePrice'
 import { Skeleton } from '@/components/ui/skeleton'
+import { PriceChange } from '@/features/chart/bar/PriceChange'
 import type { PriceStatus } from '@/features/chart/bar/useStatus'
 import { useChart } from '@/features/chart/overlays/hooks'
 import { formatBarTime } from '@/features/chart/timeFormat'
-import { changeWords, label } from '@/features/help/terms'
-import { formatPct, formatPrice, formatVolume } from '@/lib/format'
+import { label } from '@/features/help/terms'
+import { formatPrice, formatVolume } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 export function PhoneFacts({
   status,
   older,
+  onRetryOlder,
   countName,
   countPhrase,
   onCount,
@@ -21,6 +23,8 @@ export function PhoneFacts({
   status: PriceStatus
   /** Older candles are loading or failed. */
   older: string | null
+  /** The failed older page can be asked for again. */
+  onRetryOlder?: () => void
   countName: string
   countPhrase: string
   onCount: () => void
@@ -57,8 +61,24 @@ export function PhoneFacts({
         )}
       >
         <div className="shrink-0 leading-tight">
-          <p className={cn('truncate text-muted-foreground', old && 'text-warning')}>
+          <p
+            className={cn(
+              'truncate text-muted-foreground',
+              older && onRetryOlder && 'overflow-visible whitespace-normal',
+              old && 'text-warning',
+            )}
+          >
             {older ?? status.line}
+            {older && onRetryOlder && (
+              // Short on the row, with a finger's height around it.
+              <button
+                type="button"
+                onClick={onRetryOlder}
+                className="relative ml-2 text-foreground underline after:absolute after:-inset-x-2 after:-inset-y-3 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+              >
+                Try again
+              </button>
+            )}
           </p>
           {latest ? (
             <p className="flex items-baseline gap-2 whitespace-nowrap">
@@ -83,12 +103,11 @@ export function PhoneFacts({
                 {/* The words in the text font: the count's name beside them needs the room. */}
                 {status.asOf ??
                   (pct !== null && (
-                    <>
-                      <span className="price">
-                        {`${pct > 0 ? '↑ ' : pct < 0 ? '↓ ' : ''}${formatPct(pct).replace(/^[+−]/, '')}`}
-                      </span>{' '}
-                      {changeWords(timeframe, status.kind === 'replay')}
-                    </>
+                    <PriceChange
+                      pct={pct}
+                      timeframe={timeframe}
+                      replay={status.kind === 'replay'}
+                    />
                   ))}
               </span>
             </p>

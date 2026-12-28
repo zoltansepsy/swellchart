@@ -15,7 +15,7 @@ interface CellBadgesProps {
   onMakeMain?: () => void
 }
 
-/** The grid cell's legend row: main marker, next move, conflicts, and tree membership. */
+/** The grid cell's head row: main marker, next move, conflicts, and tree membership. */
 export function CellBadges({ tf, main, counts, replayTime, onMakeMain }: CellBadgesProps) {
   const countsAt = counts?.asOf ? Date.parse(counts.asOf) / 1000 : null
   const stale = replayTime !== null && countsAt !== null && countsAt < replayTime
@@ -36,7 +36,7 @@ export function CellBadges({ tf, main, counts, replayTime, onMakeMain }: CellBad
       )}
       {counts && counts.nextMove && (
         <span className="inline-flex items-center gap-1 text-xs">
-          Next
+          Next move
           <span aria-hidden>{DIRECTION_ARROW[counts.nextMove]}</span>
           {counts.nextMove}
         </span>
@@ -44,7 +44,7 @@ export function CellBadges({ tf, main, counts, replayTime, onMakeMain }: CellBad
       {partners.length > 0 && counts && (
         <span className="inline-flex items-center gap-1 text-xs">
           <AlertTriangle className="size-3 text-warning" aria-hidden />
-          <span aria-hidden>vs {partners.join(', ')}</span>
+          <span aria-hidden>Disagrees with {partners.join(', ')}</span>
           <span className="sr-only">
             {counts.conflicts.map((c) => conflictLabel(c, tf)).join('. ')}
           </span>

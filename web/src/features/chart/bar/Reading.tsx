@@ -1,0 +1,306 @@
+/**
+ * The chart's own reading (spec: Chart design): the candle under the pointer, or the newest one,
+ * with every number named, and under it the pointer's price or the nearest levels. On the single
+ * chart it lies at the top left with its place kept free; a chart of the grid has it in its head.
+ */
+import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useStore } from 'zustand'
+
+import { useChart, useRegistry } from '@/features/chart/overlays/hooks'
+import { READOUT_SLOTS, type ReadoutLevel, type ReadoutSlot } from '@/features/chart/overlays/types'
+import { distancePct, nearestLevel } from '@/features/chart/readout'
+import { formatBarTime } from '@/features/chart/timeFormat'
+import { label } from '@/features/help/terms'
+import { formatPct, formatPrice, formatVolume } from '@/lib/format'
+import { cn } from '@/lib/utils'
+import { useUi } from '@/stores/ui'
+
+const SLOT_NAME: Record<ReadoutSlot, string> = {
+  invalidation: 'Invalid',
+  target: 'Target',
+  gap: 'Nearest gap',
+}
+const SLOT_TONE: Record<ReadoutSlot, string> = {
+  invalidation: 'text-invalidation',
+  target: 'text-target',
+  gap: 'text-gap-cme',
+}
+
+/** "1.5% below the price". */
+function from(value: number, ref: number, of: string): string {
+  const pct = distancePct(value, ref)
+  const size = formatPct(Math.abs(pct)).replace(/^[+−]/, '')
+  return Number(size.slice(0, -1)) === 0
+    ? `at ${of}`
+    : `${size} ${pct > 0 ? 'above' : 'below'} ${of}`
+}
+
+/** The levels the layers offer, the nearest to `ref` in each slot. */
+function useLevels(ref: number | null) {
+  const { readoutSlots } = useChart()
+  const providers = useRegistry(readoutSlots)
+  const levels: { slot: ReadoutSlot; level: ReadoutLevel }[] = []
+  if (ref === null) return levels
+  for (const slot of READOUT_SLOTS) {
+    const offered: ReadoutLevel[] = []
+    for (const entry of providers.values()) {
+      const level = entry.slot === slot ? entry.provider(ref) : null
+      if (level) offered.push(level)
+    }
+    const level = nearestLevel(offered, ref)
+    if (level) levels.push({ slot, level })
+  }
+  return levels
+}
+
+const macdText = (value: number, decimals: number) => value.toFixed(Math.max(2, decimals))
+
+/** A candle's figures as they are written. */
+interface Figures {
+  date: string
+  open: string
+  high: string
+  low: string
+  close: string
+  /** null: the first loaded candle. */
+  change: { arrow: string; size: string; tone: string } | null
+  volume: string
+  spike: boolean
+  rsi: string | null
+  macd: readonly [string, string, string] | '—' | null
+}
+
+const changeFigure = (change: number) => ({
+  arrow: change > 0 ? '↑ ' : change < 0 ? '↓ ' : '',
+  size: formatPct(Math.abs(change)).replace(/^\+/, ''),
+  tone: change > 0 ? 'text-bull' : change < 0 ? 'text-bear' : '',
+})
+
+function FigureLine({ f, testid }: { f: Figures; testid?: string }) {
+  const named = (name: string, value: string) => (
+    <span className="whitespace-nowrap">
+      <span className="text-muted-foreground">{name}</span> {value}
+    </span>
+  )
+  return (
+    <div className="price flex flex-wrap gap-x-3" data-testid={testid}>
+      <span className="whitespace-nowrap">{f.date}</span>
+      {named(label('open'), f.open)}
+      {named(label('high'), f.high)}
+      {named(label('low'), f.low)}
+      {named(label('close'), f.close)}
+      {f.change && (
+        <span className="whitespace-nowrap">
+          <span className="text-muted-foreground">Change</span>{' '}
+          <span className={f.change.tone}>
+            {f.change.arrow}
+            {f.change.size}
+          </span>
+        </span>
+      )}
+      {named(label('volume'), f.volume)}
+      {f.spike && <span className="text-warning">{label('price-spike')}</span>}
+      {f.rsi !== null && named('RSI', f.rsi)}
+      {f.macd === '—' && named(label('macd'), '—')}
+      {Array.isArray(f.macd) && (
+        <>
+          {named(label('macd'), f.macd[0]!)}
+          {named('signal', f.macd[1]!)}
+          {named('histogram', f.macd[2]!)}
+        </>
+      )}
+    </div>
+  )
+}
+
+/** The candle under the pointer, or the newest; null before there is one. */
+function useFigures(unit: string | null): Figures | null {
+  const { store, decimals, timeframe } = useChart()
+  const shown = useStore(store, (s) => s.crosshair ?? s.latest)
+  const panes = useUi((s) => s.panes)
+  if (!shown) return null
+  const { bar, prevClose, rsi, macd } = shown
+  const p = (v: number) => formatPrice(v, decimals)
+  return {
+    date: formatBarTime(bar.time, timeframe),
+    open: p(bar.open),
+    high: p(bar.high),
+    low: p(bar.low),
+    close: p(bar.close),
+    change: prevClose ? changeFigure(((bar.close - prevClose) / prevClose) * 100) : null,
+    volume: unit ? `${formatVolume(bar.volume)} ${unit}` : formatVolume(bar.volume),
+    spike: bar.spike,
+    rsi: panes.rsi ? (rsi === null ? '—' : rsi.toFixed(2)) : null,
+    macd: !panes.macd
+      ? null
+      : macd
+        ? [
+            macdText(macd.macd, decimals),
+            macdText(macd.signal, decimals),
+            macdText(macd.hist, decimals),
+          ]
+        : '—',
+  }
+}
+
+/** The widest each figure of these candles can be written, to keep the room for it. */
+function useWidest(): Figures {
+  const { store, controller, decimals, timeframe } = useChart()
+  // A newer candle or another one under the pointer may follow older pages that brought longer
+  // numbers.
+  useStore(store, (s) => `${s.latest?.bar.time}|${s.crosshair?.bar.time}`)
+  const panes = useUi((s) => s.panes)
+  const { high, spike } = controller.widest()
+  const price = formatPrice(high, decimals)
+  const signed = `−${macdText(high, decimals)}`
+  return {
+    // A long day and month.
+    date: formatBarTime(Date.UTC(2028, 8, 28, 23, 45) / 1000, timeframe),
+    open: price,
+    high: price,
+    low: price,
+    close: price,
+    change: changeFigure(-88.88),
+    volume: formatVolume(888_880_000),
+    spike,
+    rsi: panes.rsi ? '88.88' : null,
+    macd: panes.macd ? [signed, signed, signed] : null,
+  }
+}
+
+/** While pointing: that price, from the price now and from the invalid level. */
+function Pointer({ invalid }: { invalid: number | null }) {
+  const { store, decimals } = useChart()
+  const at = useStore(store, (s) => s.crosshairPrice)
+  const close = useStore(store, (s) => s.latest?.bar.close ?? null)
+  if (at === null || close === null) return null
+  return (
+    <p className="price">
+      Pointer {formatPrice(at, decimals)}: {from(at, close, 'the price')}
+      {invalid !== null && `, ${from(at, invalid, 'the invalid level')}`}
+    </p>
+  )
+}
+
+/** The nearest gap (and, where nothing else says them, the count's levels), from the price. */
+function Levels({ slots, testid }: { slots: readonly ReadoutSlot[]; testid?: string }) {
+  const { store, decimals } = useChart()
+  const close = useStore(store, (s) => s.latest?.bar.close ?? null)
+  const levels = useLevels(close).filter((l) => slots.includes(l.slot))
+  if (close === null || levels.length === 0) return null
+  return (
+    <p className="price flex flex-wrap gap-x-3" data-testid={testid}>
+      {levels.map(({ slot, level }) => {
+        if (level.text) return <span key={slot}>{level.text}</span>
+        const name = level.label?.replace(/^Gap/, SLOT_NAME.gap) ?? SLOT_NAME[slot]
+        return (
+          <span key={slot} className={level.warn ? 'text-warning' : undefined}>
+            <span className={level.warn ? undefined : SLOT_TONE[slot]}>
+              {name} {formatPrice(level.price, decimals)}
+            </span>
+            , {level.note ?? from(level.price, close, 'the price')}
+          </span>
+        )
+      })}
+    </p>
+  )
+}
+
+function Second({ invalid, slots }: { invalid: number | null; slots: readonly ReadoutSlot[] }) {
+  const { store } = useChart()
+  const pointing = useStore(store, (s) => s.crosshairPrice !== null)
+  return pointing ? <Pointer invalid={invalid} /> : <Levels slots={slots} testid="distances" />
+}
+
+/**
+ * A grid cell's head: the candle and every level. Its height follows from the chart's width alone,
+ * never from what is under the pointer: the longest the lines can be lies unseen under them.
+ */
+export function CellReading() {
+  const figures = useFigures(null)
+  const widest = useWidest()
+  const { store } = useChart()
+  const pointing = useStore(store, (s) => s.crosshairPrice !== null)
+  return (
+    <div className="text-xs">
+      <div className="grid">
+        <div aria-hidden className="invisible col-start-1 row-start-1">
+          <FigureLine f={widest} />
+        </div>
+        <div className="col-start-1 row-start-1">
+          {figures && <FigureLine f={figures} testid="readout" />}
+        </div>
+      </div>
+      <div className="grid min-h-4">
+        {/* The levels keep their lines while the pointer's one line stands in their place. */}
+        <div
+          aria-hidden={pointing || undefined}
+          className={cn('col-start-1 row-start-1', pointing && 'invisible')}
+        >
+          <Levels slots={READOUT_SLOTS} testid="distances" />
+        </div>
+        <div className="col-start-1 row-start-1">
+          <Pointer invalid={null} />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Over the single chart, top left. Its place is kept: the price scale leaves it free, and no name
+ * on the chart goes under it.
+ */
+export function Reading({ unit, invalid }: { unit: string; invalid: number | null }) {
+  const { chart, controller } = useChart()
+  const figures = useFigures(unit)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    const measure = () => {
+      const { offsetLeft: x, offsetTop: y, offsetWidth: w, offsetHeight: h } = el
+      controller.setLegendBottom(y + h)
+      controller.labels.setReserved('reading', [{ x, y, w, h }])
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => {
+      observer.disconnect()
+      controller.labels.setReserved('reading', [])
+    }
+  }, [controller])
+
+  // It never reaches under the price axis, which is as wide as its widest tag, nor over the labels
+  // in the column beside it, the member's own position among them.
+  const room = useSyncExternalStore(
+    (notify) => controller.labels.onRoom(notify),
+    () => controller.labels.room,
+  )
+  const axisWidth = useSyncExternalStore(
+    (notify) => {
+      // The library fires this before it stores the new axis width: read it after the layout.
+      const later = () => queueMicrotask(notify)
+      chart.timeScale().subscribeSizeChange(later)
+      return () => chart.timeScale().unsubscribeSizeChange(later)
+    },
+    () => chart.priceScale('right').width(),
+  )
+
+  return (
+    <div
+      ref={box}
+      data-testid="chart-reading"
+      className="pointer-events-none absolute top-1 left-2 z-10 rounded-md bg-chart-background/85 px-2 py-0.5 text-xs"
+      style={{
+        maxWidth: `max(15rem, calc(100% - ${Math.max(axisWidth, 64) + room + 16}px))`,
+      }}
+    >
+      {figures && <FigureLine f={figures} testid="readout" />}
+      <div className="min-h-4">
+        <Second invalid={invalid} slots={['gap']} />
+      </div>
+    </div>
+  )
+}

@@ -596,7 +596,6 @@ function FiftyThousand({ overlays = true }: { overlays?: boolean }) {
         }}
         live={{ store, status: 'unavailable' }}
         panes={panes}
-        feedStale={false}
         overlays={
           <>
             {has('positions') && <PositionLayer instrument={instruments[0]!} />}

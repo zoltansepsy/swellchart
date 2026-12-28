@@ -11,3 +11,7 @@ export const PHONE_ROWS = {
 /** A turned phone has one line instead: the price and the first warning. */
 export type PhoneRow = (typeof PHONE_ROWS)['above' | 'below'][number] | 'line'
 export type PhoneSlots = Partial<Record<PhoneRow, HTMLElement | null>>
+
+/** The rows above the chart of a tablet or a desktop. */
+export type DesktopRow = 'market' | 'counts' | 'facts' | 'view'
+export type DesktopSlots = Partial<Record<DesktopRow, HTMLElement | null>>

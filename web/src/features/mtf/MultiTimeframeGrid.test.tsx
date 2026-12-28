@@ -21,29 +21,23 @@ import { Providers } from '@/test/Providers'
 import { MultiTimeframeGrid } from '@/features/mtf/MultiTimeframeGrid'
 import { useUi } from '@/stores/ui'
 
-// jsdom has no canvas: the chart is a stand-in that shows its timeframe and its legend slots.
+// jsdom has no canvas: the chart is a stand-in that shows its timeframe and its head.
 vi.mock('@/features/chart/ChartView', () => ({
   ChartView: ({
     timeframe,
     candles,
     replay,
-    legendExtra,
   }: {
     timeframe: string
     candles: CandlesState
     replay?: { label: string }
-    legendExtra?: { owner: string; node: React.ReactNode }[]
   }) => (
     <div
       role="group"
       aria-label={`chart ${timeframe}`}
       data-label={replay?.label ?? ''}
       data-last={withTail(candles.history, candles.recent).at(-1)?.time ?? ''}
-    >
-      {legendExtra?.map((s) => (
-        <div key={s.owner}>{s.node}</div>
-      ))}
-    </div>
+    />
   ),
 }))
 

@@ -101,18 +101,6 @@ export const Error = meta.story({
   ),
 })
 
-export const LoadingOlder = meta.story({
-  render: () => <ChartStory candles={candlesState(daily, { loadingOlder: true })} />,
-})
-
-export const OlderError = meta.story({
-  render: () => (
-    <ChartStory
-      candles={candlesState(daily, { olderError: new globalThis.Error('Network error') })}
-    />
-  ),
-})
-
 /** Overlays are children of the chart: zones, level names, readout slots and a summary line. */
 function DemoOverlays({ bars }: { bars: readonly Bar[] }) {
   const { decimals } = useChart()
@@ -253,7 +241,6 @@ function PatchStory() {
         candles={candlesState(longHistory)}
         live={{ store, status: 'live' }}
         panes={{ volume: true, rsi: true, macd: true }}
-        feedStale={false}
         overlays={<PatchProbe store={store} />}
       />
     </div>

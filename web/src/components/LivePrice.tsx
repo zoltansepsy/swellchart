@@ -10,6 +10,8 @@ interface LivePriceProps {
   className?: string
   /** The number starts at the left edge, in line with its name above; the arrow follows it. */
   flush?: boolean
+  /** Only the flash: where another arrow stands beside the price. */
+  noArrow?: boolean
 }
 
 type Direction = 'up' | 'down' | 'flat'
@@ -18,7 +20,13 @@ type Direction = 'up' | 'down' | 'flat'
  * A price that flashes for 300 ms when it changes, with a direction arrow so the change is not
  * only a colour (spec: Visual language). It does not flash on the first value.
  */
-export function LivePrice({ value, decimals, className, flush = false }: LivePriceProps) {
+export function LivePrice({
+  value,
+  decimals,
+  className,
+  flush = false,
+  noArrow = false,
+}: LivePriceProps) {
   const [shown, setShown] = useState(value)
   const [flash, setFlash] = useState<{ dir: Direction; count: number }>({ dir: 'flat', count: 0 })
 
@@ -40,7 +48,7 @@ export function LivePrice({ value, decimals, className, flush = false }: LivePri
   )
   return (
     <span className={cn('price inline-flex items-center gap-1', className)} data-direction={dir}>
-      {!flush && arrow}
+      {!flush && !noArrow && arrow}
       <span
         key={count}
         className={cn(
@@ -52,7 +60,7 @@ export function LivePrice({ value, decimals, className, flush = false }: LivePri
       >
         {formatPrice(value, decimals)}
       </span>
-      {flush && arrow}
+      {flush && !noArrow && arrow}
     </span>
   )
 }

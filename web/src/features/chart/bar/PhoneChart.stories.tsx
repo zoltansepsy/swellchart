@@ -161,7 +161,6 @@ function Screen({
             instrument={instrument}
             candles={candles}
             status={status}
-            bare
             fill
             overlays={
               <>

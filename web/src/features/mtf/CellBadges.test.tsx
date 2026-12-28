@@ -33,11 +33,11 @@ describe('CellBadges', () => {
 
   it('shows the next move and the conflict in words, with a full label', () => {
     render(<CellBadges tf="1h" main={false} counts={counts('1h')} replayTime={null} />)
-    expect(screen.getByText(/^Next/)).toHaveTextContent(/up|down/)
+    expect(screen.getByText(/^Next move/)).toHaveTextContent(/up|down/)
     // The words are in the text itself, for screen readers; the short form is hidden from them.
     const words = screen.getByText('1h expects up; 4h expects down')
     expect(words).toHaveClass('sr-only')
-    expect(screen.getByText('vs 4h')).toHaveAttribute('aria-hidden', 'true')
+    expect(screen.getByText('Disagrees with 4h')).toHaveAttribute('aria-hidden', 'true')
   })
 
   it('says when the timeframe is not in the highlighted tree', () => {

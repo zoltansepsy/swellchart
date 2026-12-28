@@ -28,8 +28,8 @@ function Levels({ levels, onOpen }: { levels: PhoneLevels; onOpen: () => void })
   const close = useStore(store, (s) => s.latest?.bar.close ?? null)
   const { scenario, reached, passed } = levels
   const cells = [
-    invalidLevel(scenario, close, decimals, passed),
-    nextTarget(scenario, reached, close, decimals),
+    invalidLevel(scenario, close, decimals, passed, true),
+    nextTarget(scenario, reached, close, decimals, true),
     {
       name: rankedName(scenario.rank),
       value: likelihoodText(scenario.relative_confidence),

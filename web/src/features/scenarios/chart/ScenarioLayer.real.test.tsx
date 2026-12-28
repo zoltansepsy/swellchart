@@ -1,3 +1,4 @@
+import type { Scenario } from '@/lib/contract'
 import { act, render } from '@testing-library/react'
 import type { Logical, UTCTimestamp } from 'lightweight-charts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -57,7 +58,7 @@ let controller: ChartController
 let container: HTMLElement
 
 /** Builds the chart, lets `before` hook into it, then renders the layer inside its context. */
-function mount(before?: (c: ChartController) => void, data = bars) {
+function mount(before?: (c: ChartController) => void, data = bars, chosen = highlighted) {
   const store = createChartStore()
   container = document.createElement('div')
   Object.defineProperty(container, 'clientWidth', { value: 800 })
@@ -90,7 +91,7 @@ function mount(before?: (c: ChartController) => void, data = bars) {
   const view = render(
     <Providers>
       <ChartContext.Provider value={value}>
-        <ScenarioLayer shown={scenarios} highlighted={highlighted} total={8} />
+        <ScenarioLayer shown={scenarios} highlighted={chosen} total={8} />
       </ChartContext.Provider>
     </Providers>,
   )
@@ -209,5 +210,63 @@ describe('the names of a count shown whole', () => {
     ask(highlighted)
     expect(musts()).toBe(highlighted.waves.length)
     useWholeCount.getState().clear()
+  })
+})
+
+describe('what the levels say to a grid head', () => {
+  const read = (slot: string, ref: number) =>
+    [...controller.readoutSlots.getSnapshot().values()].find((e) => e.slot === slot)!.provider(ref)
+
+  /** The newest closed candle, read after the count, at `price`. */
+  const closeAt = (store: ReturnType<typeof createChartStore>, price: number) => {
+    const time = (Date.parse(highlighted.as_of) / 1000) as UTCTimestamp
+    const bar = {
+      time,
+      open: price,
+      high: price,
+      low: price,
+      close: price,
+      volume: 1,
+      spike: false,
+    }
+    vi.spyOn(Date, 'now').mockReturnValue((time + 2 * 86_400) * 1000)
+    act(() =>
+      store.setState({ latest: { index: 0, bar, prevClose: price, rsi: null, macd: null } }),
+    )
+  }
+
+  // A count whose wave has touched no target yet: only the last close decides.
+  const area = (n: number) => ({
+    zone: [n, n + 1] as [number, number],
+    basis: [],
+    strength: 1,
+    confluence: [],
+  })
+  const up: Scenario = {
+    ...highlighted,
+    direction: 'up',
+    pattern: 'impulse',
+    status: 'active',
+    waves: highlighted.waves.map((w) => ({ ...w, end: { ...w.end, price: null } })),
+    invalidation: { ...highlighted.invalidation, price: 50 },
+    targets: [area(110), area(130)] as Scenario['targets'],
+  }
+
+  it('give the next target not yet reached, and say when all are', () => {
+    const { store } = mount(undefined, bars, up)
+    closeAt(store, 100)
+    expect(read('target', 100)).toMatchObject({ label: 'Target 1' })
+    closeAt(store, 120)
+    expect(read('target', 112)).toMatchObject({ label: 'Target 2' })
+    closeAt(store, 140)
+    expect(read('target', 140)).toMatchObject({ text: 'Targets 1 and 2 already reached' })
+  })
+
+  it('say that a broken invalid level is already reached', () => {
+    const { store } = mount(undefined, bars, up)
+    closeAt(store, 100)
+    expect(read('invalidation', 100)).not.toHaveProperty('warn')
+    closeAt(store, 40)
+    expect(read('invalidation', 40)).toMatchObject({ note: 'already reached', warn: true })
   })
 })
