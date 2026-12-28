@@ -3,6 +3,21 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-28 · What the news list and the chart get from the server (#140)
+
+- **The old request answers as before.** Tree News items come only with `source=tree` or the new `all_sources=true`,
+  so that a web app opened before this release sees no change.
+- **The kind of a feed's item is fixed by its source** (CoinDesk and The Defiant: article; Fed, BEA, SEC, CFTC:
+  government page; Coinbase status: notice), so that the web needs no special case.
+- **"Official" is only an account on the list of official bodies, linked on X.** The same name on another network
+  may be anybody's.
+- **"Not in use" is written down by the worker** (`news_source.switched_off`): the switch is the worker's setting,
+  and the API cannot know it. "Never connected" then means what it says.
+- **A run of posts is folded in the web.** Only the run at the end of the loaded pages can be incomplete, and the
+  answer says whether it goes on. Folding on the server would tie paging to one screen's layout.
+- **Moves are ranged by when they ended,** and a page stays at most 100: a chart asks again for older ones when `more`
+  says so. No new index: there are few moves.
+
 ## 2026-12-28 · Settings, Bybit account, copilot and notifications in plain words (#132)
 
 - **"Followed markets" and "Watched markets"**, not "instruments": the word is not for beginners. URLs and

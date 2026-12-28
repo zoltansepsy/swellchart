@@ -13,6 +13,7 @@ import polars as pl
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from psycopg import connect, errors
 from psycopg_pool import ConnectionPool
 
 from swellchart.api.gaps import get_now
@@ -98,6 +99,12 @@ def test_the_list_gives_tree_items_only_when_asked(api: TestClient, trader: Head
     assert (tree["title"], tree["name"], tree["link"]) == ("Invented tree-item", "Tree News", None)
     both = get(api, trader, "/news?source=tree&source=coindesk")["headlines"]
     assert titles(both) == ["Invented feed-item", "Invented tree-item"]
+    # The new parameters give no Tree row to a request that does not ask for it.
+    assert titles(get(api, trader, "/news?posts=without")["headlines"]) == ["Invented feed-item"]
+    assert get(api, trader, "/news?posts=only")["headlines"] == []
+    every = get(api, trader, "/news?all_sources=true&posts=without")["headlines"]
+    assert titles(every) == ["Invented feed-item", "Invented tree-item"]
+    assert [(h["kind"], h["handle"]) for h in every] == [("article", None), ("article", None)]
 
 
 @pytest.mark.parametrize("tf", ["15m", "1h", "4h", "1d"])
@@ -260,3 +267,43 @@ def test_a_repeat_that_tree_marks_and_the_note_of_a_quote(pool: ConnectionPool) 
     assert found[-1][2] == "Quotes a post by @invented_other"
     [shown] = [h for h in store.headlines(limit=9, sources=[NewsSource.TREE]) if h.first.author]
     assert (shown.latest.author, shown.latest.summary) == ("WuBlockchain", found[-1][2])
+
+
+def test_the_code_runs_before_the_migration_of_the_switch(pool: ConnectionPool) -> None:
+    """The migration is applied by hand, a few minutes after the code is deployed."""
+    migration = (
+        Path(__file__).parents[2] / "supabase/migrations/20261227000700_tree_switched_off.sql"
+    )
+    store = PostgresNewsStore(pool)
+    applied = False
+    with pool.connection() as conn:
+        conn.execute(
+            "alter table news_source drop constraint news_source_read_or_failed, "
+            "drop column switched_off, "
+            "add constraint news_source_read_or_failed "
+            "check (read_at is not null or error is not null)"
+        )
+    try:
+        with pytest.raises(errors.UndefinedColumn):
+            store.switch_tree(off=True, at=NOW)
+        store.forget()
+        assert store.states() == {}
+        store.save_read(
+            NewsSource.TREE, [], received_at=NOW, etag=None, last_modified=None, next_try_at=NOW
+        )
+        # More than psycopg's threshold, so that the statement is prepared on the connection. After
+        # the failure above: a rollback makes psycopg forget what it prepared.
+        for _ in range(8):
+            assert store.states()[NewsSource.TREE].switched_off is False
+        # Applied by another connection; the warm one goes on reading.
+        assert URL is not None
+        with connect(URL) as other:
+            other.execute(migration.read_bytes())
+        applied = True
+        assert store.states()[NewsSource.TREE].switched_off is False
+        store.switch_tree(off=True, at=NOW)
+        assert store.states()[NewsSource.TREE].switched_off is True
+    finally:
+        if not applied:
+            with pool.connection() as conn:
+                conn.execute(migration.read_bytes())

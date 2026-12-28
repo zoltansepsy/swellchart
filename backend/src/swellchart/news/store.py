@@ -81,8 +81,13 @@ class NewsStore(Protocol):
         the last arrived before `before`; returns how many."""
         ...
 
+    def switch_tree(self, *, off: bool, at: datetime) -> None:
+        """Notes whether the worker runs with the connection to Tree News."""
+        ...
+
     def forget(self) -> int:
-        """Deletes every row of `tree` and its state; returns the number of headline rows."""
+        """Deletes every row of `tree` and its state, but not that it is switched off; returns the
+        number of headline rows."""
         ...
 
     def beside(
@@ -147,8 +152,10 @@ class NewsStore(Protocol):
         topics: Sequence[NewsTopic] = (),
         sources: Sequence[NewsSource] = (),
         before: tuple[datetime, int] | None = None,
+        posts: bool | None = None,
     ) -> list[Headline]:
         """The relevant headlines of `sources` (none named: of the feeds), newest listed first;
+        `posts`: only the posts (True) or all but them (False).
         `before` is the time and id of the last one of the page before. Relevance and topic are
         those of the latest version."""
         ...
@@ -193,7 +200,7 @@ class NewsStore(Protocol):
 
 _COLUMNS = (
     "id, source, item_key, version, title, summary, link, published_at, received_at, seen_after, "
-    "live, listed_at, about, topic, author"
+    "live, listed_at, about, topic, author, kind"
 )
 _INSERT = (
     "insert into news_headline (source, item_key, version, title, summary, link, published_at, "
@@ -219,6 +226,7 @@ def _row(row: Mapping[str, Any]) -> Row:
         tuple(NewsAbout(a) for a in row["about"]),
         NewsTopic(row["topic"]),
         row["author"],
+        None if row["kind"] is None else NewsKind(row["kind"]),
     )
 
 
@@ -324,24 +332,32 @@ class PostgresNewsStore:
         return self._given or get_pool()
 
     def states(self) -> dict[NewsSource, SourceState]:
-        with exact_connection(self._pool()) as conn:
-            rows = conn.execute(
+        with (
+            exact_connection(self._pool()) as conn,
+            conn.cursor(row_factory=dict_row) as cur,
+        ):
+            # Through jsonb: `switched_off` is missing until its migration is applied. Never
+            # `select *`: a statement prepared before the migration would fail after it.
+            rows = cur.execute(
                 "select source, tried_at, read_at, next_try_at, error, error_note, failures, "
-                "etag, last_modified from news_source where source = any(%s)",
+                "etag, last_modified, "
+                "coalesce((to_jsonb(news_source) ->> 'switched_off')::boolean, false) "
+                "as switched_off from news_source where source = any(%s)",
                 [_KNOWN],
             ).fetchall()
         found = {}
-        for source, tried, read, next_try, error, note, failures, etag, modified in rows:
-            found[NewsSource(source)] = SourceState(
-                NewsSource(source),
-                tried,
-                read,
-                next_try,
-                None if error is None else ContextSourceError(error),
-                note,
-                failures,
-                etag,
-                modified,
+        for r in rows:
+            found[NewsSource(r["source"])] = SourceState(
+                NewsSource(r["source"]),
+                r["tried_at"],
+                r["read_at"],
+                r["next_try_at"],
+                None if r["error"] is None else ContextSourceError(r["error"]),
+                r["error_note"],
+                r["failures"],
+                r["etag"],
+                r["last_modified"],
+                r["switched_off"],
             )
         return found
 
@@ -501,8 +517,31 @@ class PostgresNewsStore:
             conn.execute("select pg_advisory_xact_lock(%s, 0)", [_LOCK])
             _blank_tree_alerts(conn)  # first: it reads the rows that go
             count = conn.execute("delete from news_headline where source = 'tree'").rowcount
-            conn.execute("delete from news_source where source = 'tree'")
+            # "Switched off" stays. Read through jsonb: the column may not be there yet.
+            off = "coalesce((to_jsonb(news_source) ->> 'switched_off')::boolean, false)"
+            conn.execute(f"delete from news_source where source = 'tree' and not {off}")
+            conn.execute(
+                "update news_source set read_at = null, error = null, error_note = null, "
+                f"failures = 0, etag = null where source = 'tree' and {off}"
+            )
         return count
+
+    def switch_tree(self, *, off: bool, at: datetime) -> None:
+        with exact_connection(self._pool()) as conn, conn.transaction():
+            if off:
+                conn.execute(
+                    "insert into news_source (source, tried_at, next_try_at, switched_off) "
+                    "values ('tree', %s, %s, true) "
+                    "on conflict (source) do update set switched_off = true",
+                    [at, at],
+                )
+                return
+            # A row that only said "switched off" goes: it was never read, and never failed.
+            conn.execute(
+                "delete from news_source where source = 'tree' and switched_off "
+                "and read_at is null and error is null"
+            )
+            conn.execute("update news_source set switched_off = false where source = 'tree'")
 
     def beside(
         self,
@@ -582,12 +621,16 @@ class PostgresNewsStore:
         topics: Sequence[NewsTopic] = (),
         sources: Sequence[NewsSource] = (),
         before: tuple[datetime, int] | None = None,
+        posts: bool | None = None,
     ) -> list[Headline]:
+        if posts and NewsSource.TREE not in sources:
+            return []  # no feed has posts, and finding that out would read every row
         params = {
             "at": None if before is None else before[0],
             "id": None if before is None else before[1],
             "topics": [t.value for t in topics] or None,
             "sources": _named(sources),
+            "posts": posts,
             "limit": limit,
         }
         with exact_connection(self._pool()) as conn:
@@ -596,7 +639,10 @@ class PostgresNewsStore:
                 _ITEMS + "and (%(at)s::timestamptz is null "
                 "or (f.listed_at, f.id) < (%(at)s, %(id)s::bigint)) "
                 "and (%(topics)s::text[] is null or latest.topic = any(%(topics)s)) "
-                "and f.source = any(%(sources)s) " + _NEWEST_FIRST,
+                "and f.source = any(%(sources)s) "
+                # Only `tree` has posts: a feed's row has no kind.
+                "and (%(posts)s::boolean is null "
+                "or (f.kind is not distinct from 'post') = %(posts)s) " + _NEWEST_FIRST,
                 params,
             )
 
@@ -831,6 +877,7 @@ class MemoryNewsStore:
                 next_try_at,
                 etag=etag,
                 last_modified=last_modified,
+                switched_off=current is not None and current.switched_off,
             )
         return len(rows)
 
@@ -893,6 +940,7 @@ class MemoryNewsStore:
                         () if held else item.labels.about,
                         item.labels.topic,
                         item.author,
+                        item.kind,
                     )
                 )
                 self.pushed[number] = (item, held, repeat_of)
@@ -923,8 +971,27 @@ class MemoryNewsStore:
         with self._lock:
             kept = [r for r in self.stored if r.source is not NewsSource.TREE]
             count, self.stored = len(self.stored) - len(kept), kept
-            self.sources.pop(NewsSource.TREE, None)
+            state = self.sources.pop(NewsSource.TREE, None)
+            if state is not None and state.switched_off:
+                self.sources[NewsSource.TREE] = SourceState(
+                    NewsSource.TREE, state.tried_at, None, state.next_try_at, switched_off=True
+                )
         return count
+
+    def switch_tree(self, *, off: bool, at: datetime) -> None:
+        with self._lock:
+            state = self.sources.get(NewsSource.TREE)
+            if off:
+                self.sources[NewsSource.TREE] = (
+                    SourceState(NewsSource.TREE, at, None, at, switched_off=True)
+                    if state is None
+                    else replace(state, switched_off=True)
+                )
+            elif state is not None and state.switched_off:
+                if state.read_at is None and state.error is None:
+                    del self.sources[NewsSource.TREE]
+                else:
+                    self.sources[NewsSource.TREE] = replace(state, switched_off=False)
 
     def beside(
         self,
@@ -1020,6 +1087,7 @@ class MemoryNewsStore:
         topics: Sequence[NewsTopic] = (),
         sources: Sequence[NewsSource] = (),
         before: tuple[datetime, int] | None = None,
+        posts: bool | None = None,
     ) -> list[Headline]:
         found = [
             h
@@ -1027,6 +1095,7 @@ class MemoryNewsStore:
             if h.latest.about
             and (not topics or h.latest.topic in topics)
             and h.first.source in (sources or FEEDS)
+            and (posts is None or (h.first.kind is NewsKind.POST) == posts)
             and (before is None or (h.first.listed_at, h.first.id) < before)
         ]
         return found[:limit]

@@ -26,6 +26,7 @@ log = logging.getLogger("swellchart.worker")
 KEPT = timedelta(days=30)  # a held back item, after its last version arrived
 UNSEEN = KEPT  # a listed account without a post for this long is noted: held back posts are gone
 _ITEMS = 500  # items per transaction
+_SWITCH_RETRY = timedelta(minutes=10)
 _STOP_S = 10.0  # per thread, on SIGTERM
 
 
@@ -84,6 +85,24 @@ def add_tree_jobs(
     """The stop event and threads of the connection; None when it is off or did not start."""
     used = store or PostgresNewsStore()
 
+    def note_switch() -> None:
+        try:
+            used.switch_tree(off=not env.tree_news_enabled, at=clock())
+            return
+        except DatabaseError as exc:  # before the migration
+            log.error("tree: its switch was not stored: %s", db.why(exc))
+        except Exception as exc:
+            log.error("tree: its switch was not stored: %s", type(exc).__name__)
+        at = clock() + _SWITCH_RETRY
+        scheduler.add_job(
+            note_switch,
+            "date",
+            run_date=at,
+            id="tree_switch",
+            replace_existing=True,
+            misfire_grace_time=None,  # however late: it must not be dropped
+        )
+
     def nightly() -> None:
         try:
             if env.tree_news_enabled:  # before the deletion, which shortens what was collected
@@ -108,6 +127,7 @@ def add_tree_jobs(
         coalesce=True,
         misfire_grace_time=3600,
     )
+    note_switch()  # before the connection writes anything
     if not env.tree_news_enabled:
         return None
     try:
