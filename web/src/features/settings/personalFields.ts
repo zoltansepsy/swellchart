@@ -152,16 +152,16 @@ export const FILTERS_PAGE: FormPage = {
       fields: [
         {
           path: 'risk.min_reward_to_risk',
-          label: 'Min reward-to-risk',
-          help: 'To the first target, net of fees and slippage.',
+          label: 'Lowest reward to risk',
+          help: 'What target 1 must bring for each dollar at risk, after fees and slippage.',
           kind: 'number',
-          unit: 'R',
+          unit: 'to 1',
           gt: 0,
         },
         {
           path: 'risk.min_relative_confidence',
-          label: 'Minimum relative likelihood',
-          help: 'Up to 20 wave counts on a timeframe share 100%, so an average count has 5%. A higher minimum means fewer plans, and nothing shows that they are better: from 2018 to 2024, counts with a higher value did not reach their target more often.',
+          label: 'Lowest share of the ranking',
+          help: 'A count needs this share to get a plan. Up to 20 counts on a candle length share 100%, so an average one has 5%. A higher minimum means fewer plans, and nothing shows that they are better: from 2018 to 2024, counts with a higher value did not reach their target more often.',
           kind: 'percent',
           ge: 0,
           le: 1,
@@ -170,8 +170,8 @@ export const FILTERS_PAGE: FormPage = {
         },
         {
           path: 'risk.max_opposing_confidence',
-          label: 'Opposing likelihood limit',
-          help: 'How much of the next higher timeframe’s likelihood may point against a plan. 50% means: no plan when more than half of it points the other way.',
+          label: 'Opposing share limit',
+          help: 'How much of the ranking on the next longer candles may point against a plan. 50% means: no plan when more than half of it points the other way.',
           kind: 'percent',
           ge: 0,
           le: 1,
@@ -186,9 +186,9 @@ export const FILTERS_PAGE: FormPage = {
         {
           path: 'risk.plan_expiry_bars',
           label: 'Plan expiry',
-          help: 'A plan not yet taken expires after this many bars of its timeframe.',
+          help: 'A plan not yet taken expires after this many candles of its length.',
           kind: 'integer',
-          unit: 'bars',
+          unit: 'candles',
           ge: 1,
           le: 1000,
         },
@@ -213,7 +213,7 @@ export const FEES_PAGE: FormPage = {
         {
           path: 'risk.slippage',
           label: 'Slippage',
-          help: "Assumed on the stop's market exit.",
+          help: 'The worse price assumed when the stop is filled at market.',
           kind: 'percent',
           ge: 0,
         },
@@ -229,27 +229,48 @@ export const ALERTS_PAGE: FormPage = {
     {
       title: 'What to alert',
       fields: [
-        { path: 'alerts.new_plan', label: 'New trade plan', kind: 'toggle' },
+        {
+          path: 'alerts.new_plan',
+          label: 'New trade plan',
+          help: 'A message when the app proposes a plan for you.',
+          kind: 'toggle',
+        },
         {
           path: 'alerts.plan_entry_zone',
           label: "Price enters a plan's entry zone",
+          help: "A message when price reaches the area where a plan's trade would start.",
           kind: 'toggle',
         },
         {
           path: 'alerts.scenario_invalidated_top_n',
-          label: 'Wave count invalidated',
-          help: 'For the top N counts per timeframe. 0 turns it off.',
+          label: 'Wave count invalid',
+          help: 'For the counts ranked this high on each candle length. 0 turns it off.',
           kind: 'integer',
-          unit: 'top per timeframe',
+          unit: 'top counts',
           ge: 0,
         },
-        { path: 'alerts.target_reached', label: 'Target zone reached', kind: 'toggle' },
-        { path: 'alerts.gap_filled', label: 'CME gap partly or fully filled', kind: 'toggle' },
-        { path: 'alerts.new_primary_gap', label: 'New primary gap', kind: 'toggle' },
+        {
+          path: 'alerts.target_reached',
+          label: 'Target zone reached',
+          help: 'A message when price reaches a target area of one of the top counts.',
+          kind: 'toggle',
+        },
+        {
+          path: 'alerts.gap_filled',
+          label: 'CME gap partly or fully filled',
+          help: 'When price enters or fills a CME gap. Gaps from the daily pause also need Minor gaps.',
+          kind: 'toggle',
+        },
+        {
+          path: 'alerts.new_primary_gap',
+          label: 'New CME gap',
+          help: 'A gap from a weekend, a holiday or the Saturday pause. Gaps from the daily pause also need Minor gaps.',
+          kind: 'toggle',
+        },
         {
           path: 'alerts.minor_gaps',
           label: 'Minor gaps',
-          help: 'Daily maintenance-break gaps.',
+          help: "Also tell me about gaps from the CME's short daily pause.",
           kind: 'toggle',
         },
       ],
@@ -259,19 +280,22 @@ export const ALERTS_PAGE: FormPage = {
       fields: [
         {
           path: 'alerts.gap_proximity',
-          label: 'Price near an open BTC primary gap',
+          label: 'Price near an open Bitcoin CME gap',
+          help: 'A message when price comes close to it. Gaps from the daily pause are left out.',
           kind: 'toggle',
         },
         {
           path: 'alerts.gap_proximity_pct',
           label: 'Near means within',
+          help: 'How close price must be to the price that fills the gap, in percent of the current price.',
           kind: 'percent',
           ge: 0,
           enabledWhen: (get) => get('alerts.gap_proximity') === true,
         },
         {
           path: 'alerts.gap_proximity_rearm_pct',
-          label: 'Re-arm after moving away',
+          label: 'Tell me again after moving away',
+          help: 'For the same gap, the next message comes only after price has been this far from that price.',
           kind: 'percent',
           ge: 0,
           enabledWhen: (get) => get('alerts.gap_proximity') === true,
@@ -312,6 +336,7 @@ export const ALERTS_PAGE: FormPage = {
         {
           path: 'alerts.release_heads_up_minutes',
           label: 'Minutes before',
+          help: 'How long before a release the message is sent.',
           kind: 'integer',
           unit: 'min',
           ge: 5,
@@ -328,7 +353,7 @@ export const ALERTS_PAGE: FormPage = {
         {
           path: 'alerts.price_move',
           label: 'Sudden moves of Bitcoin',
-          help: 'A move of at least 1.2% in 5 minutes or 2% in 15, far more than usual for the hour, with the headlines published around it. Sent also if you follow no market.',
+          help: 'A message when Bitcoin moves at least 1.2% in 5 minutes or 2% in 15, far more than usual for the hour, with the headlines published around it. Sent also if you follow no market.',
           kind: 'toggle',
         },
       ],
@@ -340,31 +365,38 @@ export const ALERTS_PAGE: FormPage = {
         {
           path: 'alerts.news_hack_outage',
           label: 'Hacks and outages',
+          help: 'A message for a headline about a hack or an outage.',
           kind: 'toggle',
         },
         {
           path: 'alerts.news_etf',
           label: 'ETFs',
+          help: 'A message for a headline about exchange-traded funds (ETFs).',
           kind: 'toggle',
         },
         {
           path: 'alerts.news_regulation',
           label: 'Regulation',
+          help: 'A message for a headline about laws and regulators.',
           kind: 'toggle',
         },
         {
           path: 'alerts.news_macro',
           label: 'US macro',
+          help: 'A message for a headline about the US economy and its central bank.',
           kind: 'toggle',
         },
         {
           path: 'alerts.news_exchange',
           label: 'Exchanges',
+          help: 'A message for a headline about crypto exchanges.',
           kind: 'toggle',
         },
         {
           path: 'alerts.news_per_hour',
           label: 'At most per hour',
+          unit: 'messages',
+          help: 'No more headline messages than this within one hour.',
           kind: 'integer',
           ge: 1,
           le: 20,
@@ -399,6 +431,7 @@ export const ALERTS_PAGE: FormPage = {
         {
           path: 'alerts.position_no_stop_other_symbols',
           label: 'Also on other markets',
+          help: 'Also for positions on markets your plans are not made for.',
           kind: 'toggle',
           enabledWhen: (get) => get('alerts.position_no_stop') === true,
         },
@@ -486,7 +519,12 @@ export const DISPLAY_PAGE: FormPage = {
     {
       title: 'Chart',
       fields: [
-        { path: 'display.show_minor_gaps', label: 'Show minor gaps on the chart', kind: 'toggle' },
+        {
+          path: 'display.show_minor_gaps',
+          label: 'Show minor gaps on the chart',
+          help: "Draws the gaps of the CME's short daily pause too.",
+          kind: 'toggle',
+        },
       ],
     },
     ...(SHOW_VIEW_SETTING ? [{ title: 'View', fields: [VIEW_FIELD] }] : []),

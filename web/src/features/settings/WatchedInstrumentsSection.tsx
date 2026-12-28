@@ -26,8 +26,8 @@ import { useAllInstruments, useSetWatched } from './queries'
 import { SettingsSkeleton } from './SettingsSkeleton'
 
 const REQUIRED: Record<string, string> = {
-  'data.wave_series_btc': 'The BTC wave series in the analysis settings: change that first',
-  'data.plan_instrument': 'The plan instrument in the analysis settings: change that first',
+  'data.wave_series_btc': 'The Bitcoin wave series in the analysis settings: change that first',
+  'data.plan_instrument': 'The plan market in the analysis settings: change that first',
 }
 
 /** What is analysed and offered to members. Watching saves at once; unwatching asks first. */
@@ -49,9 +49,12 @@ export function WatchedInstrumentsSection() {
   }
 
   return (
-    <QueryStates query={query} label="instruments" skeleton={<SettingsSkeleton />}>
+    <QueryStates query={query} label="markets" skeleton={<SettingsSkeleton />}>
       {(list) => (
         <div className="flex flex-col gap-3">
+          <p className="text-sm text-muted-foreground">
+            A watched market is analysed, and members can follow it. Switching on saves at once.
+          </p>
           {save.isError && (
             <p role="alert" className="text-sm text-destructive">
               {errorMessage(save.error)}

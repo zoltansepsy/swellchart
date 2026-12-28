@@ -159,13 +159,62 @@ function gapEventTime(row: EventRow): string {
   return at && !Number.isNaN(Date.parse(at)) ? ` ${verb} ${formatClock(at)}.` : ''
 }
 
-/** A gap's summary begins with the market's key, which is for the machine: the name goes there. */
-function namedSummary(payload: EventRow['payload'], nameFor: (key: string) => string) {
+const CANDLES: Record<string, string> = { '1d': '1 day', '1w': '1 week' }
+
+/** What to do about an event, in one line; null when there is nothing to do. */
+export function nextStep(row: EventRow): string | null {
+  // "Press to …" only where the row can be pressed.
+  if (EVENT_META[row.type].selects && !row.ref_id) return null
+  switch (row.type) {
+    case 'scenario':
+      return 'Press to see the count.'
+    case 'gap':
+      return row.payload.action === 'removed' ? null : 'Press to see the gap.'
+    case 'plan':
+      return 'Press to check the plan.'
+    case 'road_map':
+      return 'Press to see your road map.'
+    case 'backtest':
+      return eventHref(row) ? 'Press to read the report.' : null
+    case 'health':
+      return parseHealth(row)?.status === 'stale'
+        ? 'Check the price at your exchange before you act.'
+        : null
+    case 'alert':
+      return row.payload.kind === 'telegram_blocked' ? 'Link it again in Settings, Telegram.' : null
+    default:
+      return null
+  }
+}
+
+/** "BTCUSDT@binance-spot 4h: count invalidated (…)": the engine's words for a wave count. */
+function waveSummary(payload: EventRow['payload'], nameFor: (key: string) => string) {
   const summary = str(payload.summary)
   const key = str(payload.instrument)
-  return summary && key && summary.startsWith(`${key}: `)
-    ? `${nameFor(key)}: ${summary.slice(key.length + 2)}`
-    : summary
+  const tf = str(payload.tf)
+  if (!summary || !key || !tf || !summary.startsWith(`${key} ${tf}: `)) return null
+  const what = summary
+    .slice(key.length + tf.length + 3)
+    .replace(/^count /, 'wave count ')
+    .replace('invalidated', 'invalid')
+    .replace('superseded', 'replaced')
+  const where = `${nameFor(key)}, ${CANDLES[tf] ?? tf}`
+  // A run's summary counts several: "3 new, 10 re-ranked, 2 dropped".
+  return /^\d/.test(what) ? `${where} wave counts: ${what}` : `${where}: ${what}`
+}
+
+/**
+ * A summary with its market's name in front: Bitcoin, ether and the S&P 500 all have gaps and
+ * counts, so "CME gap 96,150 is filled" alone does not say which. A summary that begins with the
+ * market's key, which is for the machine, has the key replaced.
+ */
+function namedSummary(row: EventRow, nameFor: (key: string) => string) {
+  const summary = str(row.payload.summary)
+  const key = str(row.payload.instrument)
+  if (!summary || !key) return summary
+  if (summary.startsWith(`${key}: `)) return `${nameFor(key)}: ${summary.slice(key.length + 2)}`
+  const shared = row.type === 'gap' || row.type === 'scenario'
+  return shared ? `${nameFor(key)}: ${summary}` : summary
 }
 
 /** The tray's title and detail line. An optional payload.summary wins as the detail. */
@@ -176,13 +225,18 @@ export function describeEvent(
   const health = parseHealth(row)
   const title = health
     ? health.status === 'stale'
-      ? 'Feed stale'
-      : 'Feed live again'
+      ? 'Prices are not arriving'
+      : 'Prices arrive again'
     : EVENT_META[row.type].label
+  const market = str(row.payload.instrument)
+  const planText = row.type === 'plan' ? describePlanEvent(row.payload) : null
   const summary =
-    namedSummary(row.payload, nameFor) ??
+    (row.type === 'scenario' ? waveSummary(row.payload, nameFor) : null) ??
+    namedSummary(row, nameFor) ??
     (row.type === 'plan'
-      ? describePlanEvent(row.payload)
+      ? planText && market
+        ? `${nameFor(market)}: ${planText}`
+        : planText
       : row.type === 'backtest'
         ? describeBacktestEvent(row.payload, row.ref_id)
         : null)

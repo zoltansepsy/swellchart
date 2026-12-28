@@ -45,6 +45,13 @@ const SHOTS: Shot[] = [
   panel('citation-not-found', text(/This gap was not found/)),
   panel('not-configured', text(/not configured/)),
   panel('conversations-empty', text('No conversations yet')),
+  // The phone's sheet: a long answer and a table must fit its width.
+  {
+    story: 'copilot-panel--phone-answer',
+    viewports: ['phone'],
+    themes: DARK,
+    ready: text("Numbers checked against the app's data"),
+  },
   ...[
     { story: 'shell-layout--copilot-open', viewport: 'desktop' },
     { story: 'shell-layout--copilot-open-tablet', viewport: 'tablet' },

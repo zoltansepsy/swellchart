@@ -85,7 +85,7 @@ function NoOpenPlans({ compact }: { compact?: boolean }) {
 const NONE = 'No trade plans right now'
 const percent = (share: number) => `${clean(share * 100)}%`
 const FILTERS = { to: '/settings/filters', link: 'See your filters' }
-const INSTRUMENTS = { to: '/settings/instruments', link: 'Followed instruments' }
+const INSTRUMENTS = { to: '/settings/instruments', link: 'Followed markets' }
 
 function emptyText(why: Exclude<WhyNoPlans, { kind: 'loading' }>) {
   switch (why.kind) {

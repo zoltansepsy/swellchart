@@ -2,6 +2,7 @@ import { ClipboardList, Layers, Waves } from 'lucide-react'
 import { useContext } from 'react'
 
 import { CitationContext, refKey } from '@/features/copilot/panel/citationContext'
+import { useCitationName } from '@/features/copilot/panel/citationName'
 import { TOUCH_HEIGHT, TOUCH_WIDTH } from '@/features/copilot/touch'
 import { venueLabel } from '@/features/instruments/instruments'
 import { refLabel, type CopilotRef } from '@/lib/copilot'
@@ -10,7 +11,7 @@ import { useUi } from '@/stores/ui'
 
 const ICONS = { scenario: Waves, gap: Layers, plan: ClipboardList }
 
-/** "BTCUSDT Bybit perp" for a count of another market than the chart's: "1d #1" alone would mislead. */
+/** "BTCUSDT Bybit perp" for a count of another market than the chart's: its name alone would mislead. */
 function otherMarket({ kind, id }: CopilotRef, chart: string | null): string | null {
   const found = /^(.+)-([a-z0-9]+)-([a-z]+)-\d+[mhdw]-\d+$/.exec(id)
   if (kind !== 'scenario' || !found || chart === null) return null
@@ -20,13 +21,22 @@ function otherMarket({ kind, id }: CopilotRef, chart: string | null): string | n
 }
 
 /** A cited count, gap or plan: pressing it selects the item on the chart. */
-export function CitationChip({ kind, id }: CopilotRef) {
+export function CitationChip(ref: CopilotRef) {
+  // Its name is looked up only where the chip can do something: inside a message of the app.
+  return useContext(CitationContext) ? <NamedChip {...ref} /> : <Chip {...ref} />
+}
+
+function NamedChip(ref: CopilotRef) {
+  return <Chip {...ref} name={useCitationName(ref)} />
+}
+
+function Chip({ kind, id, name }: CopilotRef & { name?: string }) {
   const citations = useContext(CitationContext)
   const chart = useUi((s) => s.instrument)
   const ref = { kind, id }
   const key = refKey(ref)
   const missing = citations?.missing.has(key) ?? false
-  const label = [otherMarket(ref, chart), refLabel(ref)].filter(Boolean).join(' ')
+  const label = [otherMarket(ref, chart), name ?? refLabel(ref)].filter(Boolean).join(' ')
   const Icon = ICONS[kind]
   return (
     <button

@@ -124,7 +124,7 @@ export function WatchList({ onSelect }: { onSelect?: (key: string) => void }) {
           <TooltipTrigger asChild>
             <Link
               to="/market-cap"
-              aria-label={label('market-cap')}
+              aria-label="Total market cap, all crypto"
               aria-current={atCap ? 'page' : undefined}
               onClick={() => onSelect?.('market-cap')}
               className={cn(

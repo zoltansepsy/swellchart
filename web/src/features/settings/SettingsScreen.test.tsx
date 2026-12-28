@@ -1,3 +1,4 @@
+import { queryKeys } from '@/lib/queryKeys'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -50,7 +51,7 @@ describe('on desktop', () => {
   it('shows an admin the admin sections', async () => {
     render(<SettingsHarness path="/settings" role="admin" />)
     const nav = await screen.findByRole('navigation', { name: 'Settings sections' })
-    for (const name of ['Analysis settings', 'Watched instruments', 'Members'])
+    for (const name of ['Analysis settings', 'Watched markets', 'Members'])
       expect(within(nav).getByRole('link', { name })).toBeInTheDocument()
     await userEvent.click(within(nav).getByRole('link', { name: 'Members' }))
     expect(await screen.findByRole('button', { name: 'Invite member' })).toBeInTheDocument()
@@ -169,6 +170,20 @@ it('shows the alerts page when the server does not send the account switches yet
   ])
     expect(await screen.findByRole('switch', { name })).not.toBeChecked()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+it('tells a member who follows no market at the top of the alert settings', async () => {
+  render(
+    <SettingsHarness
+      path="/settings/alerts"
+      seed={(c) => c.setQueryData(queryKeys.watchlist, { instruments: [] })}
+    />,
+  )
+  expect(await screen.findByText(/You follow no market/)).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'Choose markets' })).toHaveAttribute(
+    'href',
+    '/settings/instruments',
+  )
 })
 
 it('switches the road map alerts off', async () => {

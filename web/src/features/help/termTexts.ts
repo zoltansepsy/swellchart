@@ -445,6 +445,16 @@ const PLANS_AND_MONEY = group('Plans and money', {
     used: ['plans', 'bybit'],
     related: ['margin', 'liquidation'],
   },
+  'mark-price': {
+    hint: 'The price Bybit uses for your open result and your liquidation. It can differ from the last traded price.',
+    used: ['bybit'],
+    related: ['your-liquidation', 'unrealised'],
+  },
+  unrealised: {
+    hint: 'What the open position has gained or lost at the mark price, before fees. It changes until you close it.',
+    used: ['bybit'],
+    related: ['mark-price'],
+  },
   margin: {
     hint: 'The money the exchange sets aside for this trade.',
     used: ['plans', 'bybit'],

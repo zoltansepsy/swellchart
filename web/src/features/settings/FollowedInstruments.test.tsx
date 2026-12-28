@@ -13,7 +13,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 const follow = (name: string) => screen.findByRole('switch', { name: `Follow ${name}` })
 
-describe('followed instruments', () => {
+describe('followed markets', () => {
   it('lists the watched instruments with what is followed', async () => {
     render(<SettingsHarness path="/settings/instruments" />)
     expect(await follow('BTCUSDT · Bybit perp')).toBeChecked()
@@ -92,7 +92,9 @@ describe('followed instruments', () => {
       />,
     )
     expect(
-      await screen.findByText('You follow no instruments, so you get no plans or alerts.'),
+      await screen.findByText(
+        'You follow no market, so you get no new trade plans, and no Telegram alerts about wave counts, gaps or the trend filter.',
+      ),
     ).toBeInTheDocument()
   })
 
@@ -105,9 +107,9 @@ describe('followed instruments', () => {
       />,
     )
     expect(
-      await screen.findByRole('heading', { name: 'No instruments are watched' }),
+      await screen.findByRole('heading', { name: 'No markets are watched' }),
     ).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Choose watched instruments' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Choose watched markets' })).toHaveAttribute(
       'href',
       '/settings/watched',
     )

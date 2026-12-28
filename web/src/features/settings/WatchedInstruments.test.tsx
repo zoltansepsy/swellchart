@@ -82,7 +82,7 @@ describe('watched instruments', () => {
   it('locks an instrument that the analysis settings name', async () => {
     render(<SettingsHarness path="/settings/watched" role="admin" />)
     expect(await row('BTCUSDT · Bybit perp')).toBeDisabled()
-    expect(screen.getByText(/The plan instrument in the analysis settings/)).toBeInTheDocument()
+    expect(screen.getByText(/The plan market in the analysis settings/)).toBeInTheDocument()
     expect(await row('BTCUSDT · Binance spot')).toBeDisabled()
     expect(await row('Gold futures')).toBeEnabled()
   })

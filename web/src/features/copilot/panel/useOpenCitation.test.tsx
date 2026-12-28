@@ -7,6 +7,7 @@ import { scenarioDetailPath } from '@/features/scenarios/api'
 import { renderCopilot } from '@/test/CopilotHarness'
 import { fixtureMessage, fixtureReply } from '@/test/copilotFixtures'
 import { fakeApi } from '@/test/fakeApi'
+import { queryKeys } from '@/lib/queryKeys'
 import { fixtureBars } from '@/test/candles'
 import { resetStores } from '@/test/fixtures'
 import { fixtureGap } from '@/test/gapFixtures'
@@ -24,6 +25,8 @@ afterEach(() => vi.unstubAllGlobals())
 const scenario = fixtureScenarios({ bars: fixtureBars({ count: 300, tf: '1d' }), tf: '1d' })[0]!
 const ID = scenario.scenario_id
 const path = `GET ${scenarioDetailPath(ID)}`
+/** What a chip asks for its name. */
+const namePath = `GET /scenarios/${ID}?history_limit=1`
 
 const open = (content: string, mode: 'desktop' | 'phone' = 'desktop') =>
   renderCopilot({
@@ -130,6 +133,7 @@ describe('pressing a citation', () => {
 
   it('says when an id does not exist, without asking for one that cannot', async () => {
     const calls = fakeApi({
+      'GET /scenarios/x-1d-9?history_limit=1': [404, { detail: 'Unknown scenario' }],
       'GET /scenarios/x-1d-9?history_limit=100': [404, { detail: 'Unknown scenario' }],
     })
     await open('[scenario x-1d-9] and [plan 99999999999999999999]')
@@ -138,23 +142,28 @@ describe('pressing a citation', () => {
     expect(chip('1d #9')).toHaveAttribute('aria-disabled', 'true')
     await userEvent.click(chip('Plan 99999999999999999999'))
     expect(await screen.findByText(/This plan was not found/)).toBeInTheDocument()
-    expect(calls).toHaveLength(1)
+    // One look for the chip's name, one for the press.
+    expect(calls).toHaveLength(2)
   })
 
   it('leaves the chart alone for a gap or count of an unwatched market', async () => {
     const gap = fixtureGap({ id: 7, instrument: 'SI@cme-continuous' })
     const detail = fixtureDetail(scenario)
+    const elsewhere = {
+      ...detail,
+      scenario: { ...detail.scenario, instrument: 'SI@cme-continuous' },
+    }
     fakeApi({
       'GET /gaps?id=7&hidden=all&source=all': [200, { gaps: [gap], total: 1 }],
-      [path]: [
-        200,
-        { ...detail, scenario: { ...detail.scenario, instrument: 'SI@cme-continuous' } },
-      ],
+      [namePath]: [200, elsewhere],
+      [path]: [200, elsewhere],
     })
     await open(`See [gap 7] and [scenario ${ID}].`)
-    await userEvent.click(chip('Gap 7'))
+    await userEvent.click(
+      await screen.findByRole('button', { name: /CME gap .*\(7\), show on the chart$/ }),
+    )
     expect(await screen.findByText(/This gap's market is not on the watchlist/)).toBeVisible()
-    await userEvent.click(screen.getByRole('button', { name: /#\d+, show on the chart$/ }))
+    await userEvent.click(screen.getByRole('button', { name: /[Cc]ount.*, show on the chart$/ }))
     expect(await screen.findByText(/This count's market is not on the watchlist/)).toBeVisible()
     expect(useUi.getState()).toMatchObject({
       instrument: 'BTC@cme-continuous',
@@ -169,6 +178,76 @@ describe('pressing a citation', () => {
     )
     expect(chip('1d #1')).toBeInTheDocument()
     expect(chip('BTCUSDT Bybit perp 1d #1')).toBeInTheDocument()
+  })
+
+  it('names a gap and a count and keeps the number the answer uses', async () => {
+    const gap = fixtureGap({ id: 4512, formed_at: '2026-12-17T12:00:00Z' })
+    const fvg = fixtureGap({
+      id: 881,
+      kind: 'fvg',
+      tf: '4h',
+      formed_at: '2026-12-17T12:00:00Z',
+    })
+    const detail = fixtureDetail({ ...scenario, rank: 4 })
+    fakeApi({
+      'GET /gaps?id=4512&hidden=all&source=all': [200, { gaps: [gap], total: 1 }],
+      'GET /gaps?id=881&hidden=all&source=all': [200, { gaps: [fvg], total: 1 }],
+      [namePath]: [200, detail],
+    })
+    await open(`See [gap 4512], [gap 881] and [scenario ${ID}].`)
+    for (const name of [/^CME gap 17 Dec.*\(4512\),/, /^Fair value gap 17 Dec.*, 4h \(881\),/])
+      expect(await screen.findByRole('button', { name })).toBeInTheDocument()
+    expect(
+      await screen.findByRole('button', { name: /^Count 1d #\d+, now ranked 4,/ }),
+    ).toBeInTheDocument()
+  })
+
+  it('never gives two items the same name, and says when a count has ended', async () => {
+    const other = ID.replace(/\d$/, (d) => String((Number(d) + 1) % 10))
+    const detail = fixtureDetail({ ...scenario, rank: 1 })
+    const gaps = [11, 12].map((id) => fixtureGap({ id, formed_at: '2026-12-17T12:00:00Z' }))
+    fakeApi({
+      'GET /gaps?id=11&hidden=all&source=all': [200, { gaps: [gaps[0]], total: 1 }],
+      'GET /gaps?id=12&hidden=all&source=all': [200, { gaps: [gaps[1]], total: 1 }],
+      [namePath]: [200, detail],
+      [`GET /scenarios/${other}?history_limit=1`]: [
+        200,
+        { ...detail, scenario: { ...detail.scenario, scenario_id: other, current: false } },
+      ],
+    })
+    await open(`[gap 11] [gap 12] [scenario ${ID}] [scenario ${other}]`)
+    await screen.findByRole('button', { name: /, ended,/ })
+    await waitFor(() => {
+      const names = screen
+        .getAllByRole('button', { name: /, show on the chart$/ })
+        .map((b) => b.textContent)
+      expect(names.every((n) => /gap .*\(\d+\)|ranked|ended/.test(n ?? ''))).toBe(true)
+      expect(new Set(names).size).toBe(4)
+    })
+  })
+
+  it('reads each name once, whatever events and reconnects refetch', async () => {
+    const gap = fixtureGap({ id: 4512 })
+    const calls = fakeApi({
+      'GET /gaps?id=4512&hidden=all&source=all': [200, { gaps: [gap], total: 1 }],
+      [namePath]: [200, fixtureDetail(scenario)],
+    })
+    const { client } = await open(`See [gap 4512] and [scenario ${ID}].`)
+    await screen.findByRole('button', { name: /now ranked/ })
+    await screen.findByRole('button', { name: /\(4512\)/ })
+    await act(async () => {
+      // What a count or gap event refetches, and what a reconnect does.
+      await client.invalidateQueries({ queryKey: queryKeys.gaps })
+      await client.invalidateQueries({ queryKey: queryKeys.scenarios })
+      await client.invalidateQueries({
+        predicate: (q) =>
+          q.queryKey[0] === 'citation-name' && q.meta?.refetchOnRealtimeReconnect !== false,
+      })
+    })
+    expect(calls.map((c) => c.path).sort()).toEqual([
+      '/gaps?id=4512&hidden=all&source=all',
+      `/scenarios/${ID}?history_limit=1`,
+    ])
   })
 
   it('can be pressed again after a network error', async () => {

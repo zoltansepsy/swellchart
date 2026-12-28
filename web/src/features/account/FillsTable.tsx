@@ -81,6 +81,9 @@ export function FillsSection({
   return (
     <section className="flex flex-col gap-2">
       <h2 className="text-sm font-medium">Recent fills</h2>
+      <p className="text-xs text-muted-foreground">
+        A fill is a trade your account made: an order can take several.
+      </p>
       <QueryStates
         query={query}
         label="your fills"
