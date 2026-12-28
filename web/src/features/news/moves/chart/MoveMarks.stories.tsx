@@ -2,6 +2,7 @@ import { PhoneLayout } from '@/features/chart/bar/PhoneLayout'
 import { PhoneRows } from '@/features/chart/bar/PhoneRows'
 import type { PhoneSlots } from '@/features/chart/bar/rows'
 import { ChartView } from '@/features/chart/ChartView'
+import { denseStory } from '@/features/chart/DenseChart.stories'
 import { MovesLayer } from '@/features/news/moves/chart/MovesLayer'
 import type { ChartScenarios } from '@/features/scenarios/chart/useChartScenarios'
 import type { PriceMove } from '@/lib/moves'
@@ -17,7 +18,8 @@ const BTC = instruments[0]!
 // The bars end at the fixtures' clock.
 const END = '2026-12-21T15:00:00Z'
 const BARS = {
-  '15m': fixtureBars({ count: 800, tf: '15m', end: END, volatility: 0.003 }),
+  // Ends an hour early, so that no time under the chart is cut at its left edge.
+  '15m': fixtureBars({ count: 800, tf: '15m', end: '2026-12-21T14:00:00Z', volatility: 0.003 }),
   '1h': fixtureBars({ count: 400, tf: '1h', end: END }),
 }
 
@@ -103,8 +105,15 @@ export const Week = meta.story({
 })
 
 export const Quarter = meta.story({
+  tags: ['desktop-only'],
   beforeEach: setup('15m'),
   render: () => <Story moves={weekOfMoves} timeframe="15m" />,
+})
+
+/** Beside a long and a short position and five counts, on the whole chart screen. */
+export const BesidePositions = meta.story({
+  tags: ['desktop-only'],
+  ...denseStory({ tf: '1h', hedge: true, quiet: true }),
 })
 
 export const Phone = meta.story({

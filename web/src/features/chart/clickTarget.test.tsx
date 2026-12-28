@@ -120,6 +120,7 @@ const nothing = {
   fvgs: null,
   roadmap: null,
   news: null,
+  moves: null,
   marks: null,
 }
 

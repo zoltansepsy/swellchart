@@ -19,7 +19,7 @@ const SHOTS: Shot[] = [
   { story: 'chart-move-marks--week', viewport: 'desktop', themes: DARK },
   { story: 'chart-move-marks--quarter', viewport: 'desktop', themes: DARK },
   { story: 'chart-move-marks--phone', viewport: 'phone', themes: BOTH },
-  { story: 'chart-dense--hedge-hourly', viewport: 'desktop', themes: DARK },
+  { story: 'chart-move-marks--beside-positions', viewport: 'desktop', themes: DARK },
   { story: 'chart-move-marks--close-together', viewport: 'desktop', themes: BOTH, card: 'group' },
   { story: 'chart-move-marks--close-together', viewport: 'desktop', themes: DARK, card: 'one' },
   { story: 'chart-move-marks--phone', viewport: 'phone', themes: DARK, card: 'group' },

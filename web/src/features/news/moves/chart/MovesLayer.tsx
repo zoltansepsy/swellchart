@@ -252,7 +252,8 @@ function MovesOverlay({ instrument }: { instrument: string }) {
             const seen = primitive.inView().flatMap((g) => g.marks.map((m) => m.move))
             // Newest first, as in a mark's own card.
             seen.sort((a, b) => Date.parse(b.ended_at) - Date.parse(a.ended_at))
-            if (seen.length > 0) setOpen({ moves: seen, one: null, beside: { left: 0, right: 0 }, keyboard: true })
+            if (seen.length > 0)
+              setOpen({ moves: seen, one: null, beside: { left: 0, right: 0 }, keyboard: true })
           }}
         >
           Sudden moves in view

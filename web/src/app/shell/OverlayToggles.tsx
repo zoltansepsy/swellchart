@@ -7,7 +7,8 @@ import { useUi } from '@/stores/ui'
 
 /**
  * Show or hide the gaps, the FVGs (shortcuts G and F), the wave counts, with a connected Bybit
- * account the positions, the road map, the trend filter's strip, the release, the news and the sudden move marks; and
+ * account the positions, the road map, the trend filter's strip, the release, the news and the sudden move
+ * marks; and
  * switch the price scale to logarithmic.
  */
 export function OverlayToggles() {
@@ -56,6 +57,8 @@ export function OverlayToggles() {
         )
           .filter(([label]) => bitcoin || !bitcoinOnly.includes(label))
           .map(([label, key, pressed, toggle]) => {
+            // The one layer whose name alone does not say what it marks.
+            const hinted = label === 'Sudden moves'
             const button = (
               <Button
                 key={label}
@@ -63,7 +66,7 @@ export function OverlayToggles() {
                 variant={pressed ? 'secondary' : 'ghost'}
                 aria-pressed={pressed}
                 aria-keyshortcuts={key?.toUpperCase()}
-                className="flex-1 justify-between"
+                className={hinted ? 'flex-1 justify-between' : 'justify-between'}
                 onClick={toggle}
               >
                 {label}
@@ -74,8 +77,7 @@ export function OverlayToggles() {
                 )}
               </Button>
             )
-            // The one layer whose name alone does not say what it marks.
-            return label === 'Sudden moves' ? (
+            return hinted ? (
               <div key={label} className="relative flex items-center gap-1">
                 {button}
                 <Hint term="sudden-move" bare />
