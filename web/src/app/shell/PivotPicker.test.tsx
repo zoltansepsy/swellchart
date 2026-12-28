@@ -11,7 +11,7 @@ beforeEach(resetStores)
 describe('PivotPicker', () => {
   it('starts off and sets the store on click', async () => {
     render(<PivotPicker />)
-    expect(screen.getByRole('radiogroup', { name: 'Pivots' })).toBeInTheDocument()
+    expect(screen.getByRole('radiogroup', { name: 'Swing points' })).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: 'Off' })).toHaveAttribute('aria-checked', 'true')
     await userEvent.click(screen.getByRole('radio', { name: 'Medium' }))
     expect(useUi.getState().pivotSensitivity).toBe('medium')

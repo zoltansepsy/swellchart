@@ -1,5 +1,5 @@
 import { CandlestickChart } from 'lucide-react'
-import { type ReactNode } from 'react'
+import { useRef, type ReactNode } from 'react'
 
 import { EmptyState } from '@/components/EmptyState'
 import { ErrorState } from '@/components/ErrorState'
@@ -7,6 +7,7 @@ import { ChartSkeleton } from '@/components/Skeletons'
 import { PriceChart } from '@/features/chart/PriceChart'
 import { baseSymbol } from '@/features/gaps/chart/markets'
 import type { CandlesState } from '@/features/chart/useCandles'
+import { useCoveredRight } from '@/features/chart/useCoveredRight'
 import { delayText, instrumentName } from '@/features/instruments/instruments'
 import type { LiveTailStore } from '@/features/prices/liveTail'
 import type { LiveStatus } from '@/features/prices/useLiveCandles'
@@ -54,42 +55,47 @@ export function ChartView({
         ? 'Prices update every minute.'
         : 'Prices update live.'
 
+  const frame = useRef<HTMLDivElement>(null)
+  const covered = useCoveredRight(frame)
   return (
-    <div className="relative size-full">
-      <PriceChart
-        name={name}
-        decimals={decimals}
-        tickSize={instrument.tick_size}
-        volumeUnit={instrument.venue === 'cme' ? 'contracts' : baseSymbol(instrument.symbol)}
-        timeframe={timeframe}
-        candles={candles}
-        live={live.store}
-        panes={panes}
-        liveLabel={liveLabel}
-        logScale={logScale}
-        quiet={quiet}
-      >
-        {overlays}
-      </PriceChart>
+    <div ref={frame} className="relative size-full">
+      {/* Beside an open panel the chart is drawn narrower, price axis and names included. */}
+      <div className="absolute inset-y-0 left-0" style={{ right: covered }}>
+        <PriceChart
+          name={name}
+          decimals={decimals}
+          tickSize={instrument.tick_size}
+          volumeUnit={instrument.venue === 'cme' ? 'contracts' : baseSymbol(instrument.symbol)}
+          timeframe={timeframe}
+          candles={candles}
+          live={live.store}
+          panes={panes}
+          liveLabel={liveLabel}
+          logScale={logScale}
+          quiet={quiet}
+        >
+          {overlays}
+        </PriceChart>
 
-      {candles.status === 'pending' && (
-        <div className="absolute inset-0 z-20 bg-background">
-          <ChartSkeleton label="chart" />
-        </div>
-      )}
-      {candles.status === 'error' && (
-        <div className="absolute inset-0 z-20 bg-background">
-          <ErrorState error={candles.error} onRetry={candles.retry} />
-        </div>
-      )}
-      {hasNoData && (
-        <div className="absolute inset-0 z-20 bg-background">
-          <EmptyState icon={CandlestickChart} title="No candles yet">
-            {name} has no {timeframe} bars stored yet. They appear once the data feed stores the
-            first closed bar.
-          </EmptyState>
-        </div>
-      )}
+        {candles.status === 'pending' && (
+          <div className="absolute inset-0 z-20 bg-background">
+            <ChartSkeleton label="chart" />
+          </div>
+        )}
+        {candles.status === 'error' && (
+          <div className="absolute inset-0 z-20 bg-background">
+            <ErrorState error={candles.error} onRetry={candles.retry} />
+          </div>
+        )}
+        {hasNoData && (
+          <div className="absolute inset-0 z-20 bg-background">
+            <EmptyState icon={CandlestickChart} title="No candles yet">
+              {name} has no {timeframe} bars stored yet. They appear once the data feed stores the
+              first closed bar.
+            </EmptyState>
+          </div>
+        )}
+      </div>
     </div>
   )
 }

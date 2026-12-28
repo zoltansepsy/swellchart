@@ -33,6 +33,8 @@ export interface LevelLabel {
   rank: number
   /** May not be dropped while the pane has room for the labels that may not. */
   keep?: boolean
+  /** One's own stop or liquidation: stays on a small pane too, where `keep` alone does not. */
+  stays?: boolean
   /**
    * Whose level it is, such as a position's id. Levels of different groups are never merged or
    * folded into one label. With two positions, `text` and `short` should name the side.

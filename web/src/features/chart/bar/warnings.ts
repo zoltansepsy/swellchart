@@ -34,8 +34,9 @@ export interface WarningsInput {
   elsewhere: string | null
 }
 
-/** "Market mood: tense". */
-export const moodText = (word: string) => `${label('market-mood')}: ${word.toLowerCase()}`
+/** "Market mood: tense, crowded long": the mood words share one warning. */
+export const moodText = (words: readonly string[]) =>
+  `${label('market-mood')}: ${words.map((w) => w.toLowerCase()).join(', ')}`
 
 function ownPosition(i: WarningsInput): Warning[] {
   const out: Warning[] = []
@@ -124,11 +125,17 @@ export function phoneWarnings(i: WarningsInput): { warnings: Warning[]; notes: W
           },
         ]
       : []),
-    ...i.market.map((word) => ({
-      text: moodText(word),
-      detail:
-        'A reading of the Bitcoin market that is not normal. The Market mood card has the figures.',
-    })),
+    ...(i.market.length > 0
+      ? [
+          {
+            text: moodText(i.market),
+            detail:
+              i.market.length > 1
+                ? 'Readings of the Bitcoin market that are not normal. The Market mood card has the figures.'
+                : 'A reading of the Bitcoin market that is not normal. The Market mood card has the figures.',
+          },
+        ]
+      : []),
     ...(i.calendar ? [{ text: i.calendar, detail: 'Prices can move fast around a release.' }] : []),
     ...(i.trend?.oldSince
       ? [

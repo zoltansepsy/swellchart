@@ -110,6 +110,7 @@ export const TERMS = {
   'mark-price': { label: 'Mark price', unit: 'price' },
   unrealised: { label: 'Unrealised result', unit: 'coin' },
   'your-size': { label: 'Your size', unit: 'BTC' },
+  'your-position': { label: 'Your position' },
   'your-entry': { label: 'Your entry', unit: 'price' },
   'your-stop': { label: 'Your stop', unit: 'price' },
   'your-take-profit': { label: 'Your take profit', short: 'Take profit', unit: 'price' },

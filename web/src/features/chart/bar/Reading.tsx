@@ -1,9 +1,11 @@
 /**
  * The chart's own reading (spec: Chart design): the candle under the pointer, or the newest one,
  * with every number named, and under it the pointer's price or the nearest levels. On the single
- * chart it lies at the top left with its place kept free; a chart of the grid has it in its head.
+ * chart it lies at the top left with its place kept free; a chart of the grid has it in its head,
+ * and a small one only its short form there.
  */
 import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { createPortal } from 'react-dom'
 import { useStore } from 'zustand'
 
 import { useChart, useRegistry } from '@/features/chart/overlays/hooks'
@@ -76,7 +78,21 @@ const changeFigure = (change: number) => ({
   tone: change > 0 ? 'text-bull' : change < 0 ? 'text-bear' : '',
 })
 
-function FigureLine({ f, testid }: { f: Figures; testid?: string }) {
+/** Of a small grid chart's figures: `head` stands above its candles, `rest` under the pointer. */
+type FigurePart = 'all' | 'head' | 'rest'
+
+function FigureLine({
+  f,
+  testid,
+  part = 'all',
+}: {
+  f: Figures
+  testid?: string
+  part?: FigurePart
+}) {
+  const head = part !== 'rest'
+  const rest = part !== 'head'
+
   const named = (name: string, value: string) => (
     <span className="whitespace-nowrap">
       <span className="text-muted-foreground">{name}</span> {value}
@@ -84,12 +100,16 @@ function FigureLine({ f, testid }: { f: Figures; testid?: string }) {
   )
   return (
     <div className="price flex flex-wrap gap-x-3" data-testid={testid}>
-      <span className="whitespace-nowrap">{f.date}</span>
-      {named(label('open'), f.open)}
-      {named(label('high'), f.high)}
-      {named(label('low'), f.low)}
-      {named(label('close'), f.close)}
-      {f.change && (
+      {head && <span className="whitespace-nowrap">{f.date}</span>}
+      {rest && (
+        <>
+          {named(label('open'), f.open)}
+          {named(label('high'), f.high)}
+          {named(label('low'), f.low)}
+        </>
+      )}
+      {head && named(label('close'), f.close)}
+      {head && f.change && (
         <span className="whitespace-nowrap">
           <span className="text-muted-foreground">Change</span>{' '}
           <span className={f.change.tone}>
@@ -98,15 +118,19 @@ function FigureLine({ f, testid }: { f: Figures; testid?: string }) {
           </span>
         </span>
       )}
-      {named(label('volume'), f.volume)}
-      {f.spike && <span className="text-warning">{label('price-spike')}</span>}
-      {f.rsi !== null && named('RSI', f.rsi)}
-      {f.macd === '—' && named(label('macd'), '—')}
-      {Array.isArray(f.macd) && (
+      {rest && (
         <>
-          {named(label('macd'), f.macd[0]!)}
-          {named('signal', f.macd[1]!)}
-          {named('histogram', f.macd[2]!)}
+          {named(label('volume'), f.volume)}
+          {f.spike && <span className="text-warning">{label('price-spike')}</span>}
+          {f.rsi !== null && named('RSI', f.rsi)}
+          {f.macd === '—' && named(label('macd'), '—')}
+          {Array.isArray(f.macd) && (
+            <>
+              {named(label('macd'), f.macd[0]!)}
+              {named('signal', f.macd[1]!)}
+              {named('histogram', f.macd[2]!)}
+            </>
+          )}
         </>
       )}
     </div>
@@ -182,11 +206,26 @@ function Pointer({ invalid }: { invalid: number | null }) {
   )
 }
 
-/** The nearest gap (and, where nothing else says them, the count's levels), from the price. */
-function Levels({ slots, testid }: { slots: readonly ReadoutSlot[]; testid?: string }) {
+/**
+ * The nearest gap (and, where nothing else says them, the count's levels), from the price. `short`
+ * leaves "the price" unsaid; `most` keeps the first of them.
+ */
+function Levels({
+  slots,
+  testid,
+  short = false,
+  most = slots.length,
+}: {
+  slots: readonly ReadoutSlot[]
+  testid?: string
+  short?: boolean
+  most?: number
+}) {
   const { store, decimals } = useChart()
   const close = useStore(store, (s) => s.latest?.bar.close ?? null)
-  const levels = useLevels(close).filter((l) => slots.includes(l.slot))
+  const levels = useLevels(close)
+    .filter((l) => slots.includes(l.slot))
+    .slice(0, most)
   if (close === null || levels.length === 0) return null
   return (
     <p className="price flex flex-wrap gap-x-3" data-testid={testid}>
@@ -198,7 +237,11 @@ function Levels({ slots, testid }: { slots: readonly ReadoutSlot[]; testid?: str
             <span className={level.warn ? undefined : SLOT_TONE[slot]}>
               {name} {formatPrice(level.price, decimals)}
             </span>
-            , {level.note ?? from(level.price, close, 'the price')}
+            ,{' '}
+            {level.note ??
+              (short
+                ? from(level.price, close, 'the price').replace(/ the price$/, '')
+                : from(level.price, close, 'the price'))}
           </span>
         )
       })}
@@ -244,6 +287,45 @@ export function CellReading() {
         </div>
       </div>
     </div>
+  )
+}
+
+/**
+ * A small grid chart's head: date, close, change and two levels, so that the candles keep their
+ * room. The other figures of the candle and the pointer's price lie over the chart's top left while
+ * it is pointed at, so the head's height never follows the pointer.
+ */
+export function CompactCellReading({ head }: { head: HTMLElement }) {
+  const figures = useFigures(null)
+  const widest = useWidest()
+  const { store } = useChart()
+  const pointing = useStore(store, (s) => s.crosshair !== null)
+  return (
+    <>
+      {createPortal(
+        <div className="text-xs">
+          <div className="grid">
+            <div aria-hidden className="invisible col-start-1 row-start-1">
+              <FigureLine f={widest} part="head" />
+            </div>
+            <div className="col-start-1 row-start-1">
+              {figures && <FigureLine f={figures} testid="readout" part="head" />}
+            </div>
+          </div>
+          <Levels slots={READOUT_SLOTS} testid="distances" short most={2} />
+        </div>,
+        head,
+      )}
+      {pointing && figures && (
+        <div
+          data-testid="cell-pointer"
+          className="pointer-events-none absolute top-1 left-2 z-10 max-w-[75%] rounded-md bg-chart-background/90 px-2 py-0.5 text-xs"
+        >
+          <FigureLine f={figures} part="rest" />
+          <Pointer invalid={null} />
+        </div>
+      )}
+    </>
   )
 }
 

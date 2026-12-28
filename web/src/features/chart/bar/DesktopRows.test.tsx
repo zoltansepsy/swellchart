@@ -318,7 +318,7 @@ describe('DesktopRows', () => {
     const user = userEvent.setup()
     useUi.setState({ layoutMode: 'tablet' })
     setup()
-    await user.click(row('facts').getByRole('button', { name: 'Market mood: crowded long' }))
+    await user.click(row('facts').getByRole('button', { name: 'Market mood: crowded long, tense' }))
     expect(screen.getByText(/The Market mood card has the figures/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Show Market mood' }))
     expect(useUi.getState().sidePanel).toBe('watchlist')

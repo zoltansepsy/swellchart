@@ -50,7 +50,7 @@ export function MarketSheet() {
           Help
         </Button>
       </div>
-      <MarketPanel onSelectInstrument={() => setOpen(false)} />
+      <MarketPanel showLayers onSelectInstrument={() => setOpen(false)} />
     </BottomSheet>
   )
 }

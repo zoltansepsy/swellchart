@@ -21,6 +21,7 @@ import type { DesktopRow, DesktopSlots } from '@/features/chart/bar/rows'
 import { useChartFacts, type ChartFactsProps } from '@/features/chart/bar/useChartFacts'
 import { useLasting } from '@/features/chart/bar/useStatus'
 import { moodText, type Warning } from '@/features/chart/bar/warnings'
+import { LayersMenu } from '@/features/chart/layers/LayersMenu'
 import { useChart } from '@/features/chart/overlays/hooks'
 import { showContextCard } from '@/features/context/chart/showCard'
 import { STATUS_TITLE } from '@/features/chart/readout'
@@ -122,6 +123,7 @@ function MarketRow({
           <TimeframePicker />
         </span>
         <IndicatorsMenu />
+        <LayersMenu />
         {!grid && live && <ChartModeButtons instrument={instrument.key} />}
       </div>
     </div>
@@ -177,7 +179,7 @@ function NotesRow({
   const { warnings, conflicts, context, live } = facts
   // The grid's own header says which candle lengths disagree.
   const disagree = new Set(conflicts.map((c) => c.summary))
-  const mood = new Set([...context.words.map(moodText), context.calendar])
+  const mood = new Set([moodText(context.words), context.calendar])
   const action = (w: Warning) => {
     const conflict = disagree.has(w.detail) || w.text.startsWith('Disagrees with ')
     if (conflict && layout === 'desktop') {

@@ -20,7 +20,10 @@ vi.mock('@/features/chart/ChartView', () => ({
 }))
 vi.mock('@/features/scenarios/chart/ScenarioLayer', () => ({ ScenarioLayer: () => null }))
 vi.mock('@/features/mtf/CrosshairSyncLink', () => ({ CrosshairSyncLink: () => null }))
-vi.mock('@/features/chart/bar/Reading', () => ({ CellReading: () => null }))
+vi.mock('@/features/chart/bar/Reading', () => ({
+  CellReading: () => null,
+  CompactCellReading: () => null,
+}))
 vi.mock('@/features/mtf/replay/ReplayFollow', () => ({ ReplayFollow: () => null }))
 vi.mock('@/features/mtf/CellSummaryLine', () => ({ CellSummaryLine: () => null }))
 vi.mock('@/features/plans/chart/PlanOverlay', () => ({

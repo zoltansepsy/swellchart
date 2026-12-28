@@ -563,6 +563,11 @@ const PLANS_AND_MONEY = group('Plans and money', {
     used: ['bybit', 'chart', 'plans'],
     related: ['size', 'your-entry'],
   },
+  'your-position': {
+    hint: 'Your open position at Bybit: entry, stop, take profits and liquidation.',
+    used: ['bybit', 'chart'],
+    related: ['your-stop', 'your-liquidation'],
+  },
   'your-entry': {
     hint: 'The average price of your open position, read from Bybit.',
     used: ['bybit', 'chart', 'plans'],

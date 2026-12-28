@@ -3,6 +3,23 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-28 · Layers menu, left rail, open panels, small screens (#132)
+
+- **A chart under an open panel is drawn narrower** (not only its labels moved in): the price axis belongs to the
+  chart library and can only be beside a panel if the chart ends there. The plan had named `setCoveredRight`; this
+  does its job without a second way to place labels. A grid chart that would be left under 240 px stays under.
+- **Layers is one name and one list**: the market row's menu, a phone's Market sheet, the command list. The rail's
+  “Overlays” is gone, so the rail holds the markets, Market mood and the next release. Toggles are now named after
+  their terms (“CME gaps”, “Fair value gaps”, “Your position”) and “Pivots” is “Swing points”.
+- **The count in “Layers N on”** counts what draws something; the log scale is a setting and is not counted.
+- **Market mood words share one warning** (“Market mood: tense, crowded long”): the same kind of thing, one press,
+  one card behind it.
+- **Small phone panes show six labels**, the nearest first. Your own stop and liquidation, the price and every
+  label with a warning are never folded away.
+- **Small grid cells show a short head** and the rest under the pointer. Both a narrow and a low cell count, so the
+  threshold follows the cell and not the window.
+- **Zoom presses add up** also when they come faster than the chart draws.
+
 ## 2026-12-28 · Desktop and tablet chart: rows instead of the floating legend (#132)
 
 - **One source for the phone and the wider screens** (`useChartFacts`): the same price state, warnings in the same

@@ -48,7 +48,7 @@ describe('CommandPalette gap groups', () => {
   it('sets the pivot sensitivity', async () => {
     renderPalette()
     const dialog = await screen.findByRole('dialog')
-    await userEvent.click(await within(dialog).findByText('Pivots medium'))
+    await userEvent.click(await within(dialog).findByText('Swing points medium'))
     expect(useUi.getState().pivotSensitivity).toBe('medium')
   })
 
@@ -66,7 +66,7 @@ describe('CommandPalette gap groups', () => {
   it('leaves the group out when there are no open gaps', async () => {
     renderPalette([])
     const dialog = await screen.findByRole('dialog')
-    await within(dialog).findByText('Overlays')
+    await within(dialog).findByText('Layers')
     expect(within(dialog).queryByText('Open gaps')).toBeNull()
   })
 })

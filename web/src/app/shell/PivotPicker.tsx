@@ -2,6 +2,7 @@ import { RadioGroup } from 'radix-ui'
 import { useId } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { label } from '@/features/help/terms'
 import { useUi, type PivotChoice } from '@/stores/ui'
 
 const CHOICES: { value: PivotChoice; label: string }[] = [
@@ -19,7 +20,7 @@ export function PivotPicker() {
   return (
     <div className="flex flex-col gap-1">
       <span id={captionId} className="px-1 text-xs text-muted-foreground">
-        Pivots
+        {label('swing')}s
       </span>
       <RadioGroup.Root
         aria-labelledby={captionId}

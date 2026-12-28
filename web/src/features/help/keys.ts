@@ -24,7 +24,7 @@ export const chartKeys: Record<ChartAction['type'], KeyLine> = {
 export function appKeys(): KeyLine[] {
   const { timeframes, cycle, overlays, help } = KEY_BINDINGS
   const overlay: Record<(typeof overlays)[keyof typeof overlays], string> = {
-    gaps: 'Gaps on or off',
+    gaps: 'CME gaps on or off',
     fvgs: `${label('fair-value-gap')}s on or off`,
   }
   return [

@@ -501,7 +501,7 @@ Include a colour-blind palette switch (blue and orange instead of green and red)
 
 | Viewport | Layout |
 | --- | --- |
-| Desktop, 1280 px and up | Left rail: watchlist and timeframes. Centre: chart. Right inspector: the selected scenario, plan or gap. Bottom drawer: gap ledger, plans and news. Copilot in a right-hand drawer. |
+| Desktop, 1280 px and up | Left rail: the markets in groups, Market mood and the next release (candle lengths on screens without their own). Centre: chart. Right inspector: the selected scenario, plan or gap. Bottom drawer: gap ledger, plans and news. Copilot in a right-hand drawer. |
 | Tablet, 768 to 1279 px | Chart plus one collapsible side panel. |
 | Phone, under 768 px | Full-width chart; bottom tab bar (Chart, Wave counts, Plans, Gaps, Copilot); details in draggable bottom sheets; turning to landscape opens a full-screen chart. |
 
@@ -509,7 +509,7 @@ Include a colour-blind palette switch (blue and orange instead of green and red)
 shell, the banner about old data (the rows start below it). Above the chart:
 
 - The market row: name, price with its change and what that is over, the state of the price (live, late, stale,
-  reconnecting, replay), candle length, Indicators, “4 charts” and Replay. Older candles loading or failed are
+  reconnecting, replay), candle length, Indicators, Layers, “4 charts” and Replay. Older candles loading or failed are
   said here, with “Try again”.
 - The counts' row: “Wave counts, ranked”, the five chips (and a chosen one outside them), “A ranking, not a
   probability” and “Whole count”. Loading, failed, none, switched off and a market without counts are said here.
@@ -517,7 +517,22 @@ shell, the banner about old data (the rows start below it). Above the chart:
   on past counts where there is one; then every warning in words (in the phone's order, never folded away; a press
   says more) and the notes: a position on another market, the trend filter, the road map.
 - A grid chart has its own head (candle length, Main, next move, disagreement, reading); above the four stand the
-  market row and the warnings once.
+  market row and the warnings once. A cell under 600 px wide or 280 px high has a short head: date, close, change
+  and two levels; the candle's other figures and the pointer's price lie over its top left while it is pointed at.
+  The head's height never follows the pointer.
+
+**Layers.** “Layers N on” in the market row lists what can be drawn: each with a sample, its name, its hint and a
+switch (CME gaps, fair value gaps, wave counts, your position, road map, trend filter, releases, news), then the
+swing points, the log scale and “What is on the chart now”. A phone has the same list in its Market sheet. What
+only Bitcoin has is not offered for other coins.
+
+**Open panels.** The inspector, the tablet's side panel and the Copilot slide over the screen; a chart under one is
+drawn that much narrower, so that its price axis and names stay beside it. A grid chart that would be left under
+240 px wide stays under the panel.
+
+**A small phone.** A price pane under 420 px wide and 240 px high shows at most six labels in the column: the levels
+farthest from the price go into “+n more labels” first; your own stop and liquidation, the price and labels with a
+warning stay.
 
 These rows read the same figures as the phone's, from one place.
 
@@ -916,7 +931,7 @@ One size limit for the long side of Bitcoin, from 0 to 100% of the account witho
 - **Completed candles only:** the candle that opens on day D counts from D + 1 day, 00:00 UTC. The first result needs 161 candles.
 - **Job:** the worker reads the missing Bitstamp daily candles from 00:01:30 UTC, tries again every 5 minutes, and computes the whole history again when a candle or a setting changed. The first history comes from `swellchart-data backfill`.
 - **Shown** by the chart header of Bitcoin charts and on the Plans screen; out of date when the newest close is more than a day and two hours old.
-- **Strip:** under the daily and weekly Bitcoin chart, three heights (flat, half, full score), switched off in the chart overlays. A daily bar shows what was known when it opened, a weekly bar what was in force at its last day.
+- **Strip:** under the daily and weekly Bitcoin chart, three heights (flat, half, full score), switched off in the Layers menu. A daily bar shows what was known when it opened, a weekly bar what was in force at its last day.
 - **On long plans:** one line on a proposed, armed or taken plan when the filter is flat for the day it was made, and on proposed and armed plans today's size limit next to the plan's share of the equity (not when out of date). The plan, its size and its likelihood are unchanged.
 - **Past values** are as computed now, not as shown then: a changed setting or a corrected candle rewrites them.
 - **Alerts:** one Telegram alert, at most one a day, when the published limit changes, to the followers of the BTC wave series or the plan instrument. One switch, held in quiet hours.
@@ -945,7 +960,7 @@ Headlines on crypto and US macro, stored with the minute they reached the app. *
   - **Runs of posts:** of three or more posts in a row the newest stands and the rest are one line with their number, times and accounts, which opens them. Never folded: a post of an official body, a post on hacks and outages (where a missed line can cost money), and nothing under "Posts only". Folding runs over all loaded pages together; a run at the end that goes on reads "At least …". An opened line stays open as new posts and older pages arrive, and a row the reader has opened is not folded away.
   - **State of the sources:** the feeds that are silent or cannot be read; and the fast source when it is connected, lost, silent or not allowed; lost and silent say since when. Nothing when it is not in use or was never connected (an empty list of fast news alone says which), and no "connected" from an answer that could not be refreshed.
 
-- **Marks on the chart:** on the single live chart, 15m to 1d (none on 1w), switched with "News" in the chart overlays. A mark is one item of one source, placed at the time its marking version was received (a closed market: the next bar): the first version that is relevant and on an important topic (hack or outage, ETF, regulation, US macro), which must have been received live. So it is never before the app could know of it, and a later edit does not move or remove it; the title is the latest one, the topic the marking version's, and the card says when a newer edit was seen. 15m shows every source for 14 days, 1h every source, 4h and 1d official sources only (media write about these topics every day and every bar would be full); at most the newest 500. Marks closer than 28 px share one glyph with their count, at the newest one's bar. They sit at the bottom of the price pane, one row above the release names, in neutral colours. The chart says where the marks begin, so that an earlier stretch does not read as quiet. A click or tap opens the headlines (8, then the News screen); a button does the same for the marks in view with the keyboard; a screen reader gets a summary line.
+- **Marks on the chart:** on the single live chart, 15m to 1d (none on 1w), switched with "News" in the Layers menu. A mark is one item of one source, placed at the time its marking version was received (a closed market: the next bar): the first version that is relevant and on an important topic (hack or outage, ETF, regulation, US macro), which must have been received live. So it is never before the app could know of it, and a later edit does not move or remove it; the title is the latest one, the topic the marking version's, and the card says when a newer edit was seen. 15m shows every source for 14 days, 1h every source, 4h and 1d official sources only (media write about these topics every day and every bar would be full); at most the newest 500. Marks closer than 28 px share one glyph with their count, at the newest one's bar. They sit at the bottom of the price pane, one row above the release names, in neutral colours. The chart says where the marks begin, so that an earlier stretch does not read as quiet. A click or tap opens the headlines (8, then the News screen); a button does the same for the marks in view with the keyboard; a screen reader gets a summary line.
 
 - **Alerts from Tree News** (`news_tree`, off by default): the same topics, rule and hourly limit; a post reads `Post by @handle: "…"`. The switch is "Fast news in news alerts" with the other news alerts.
 - **Alerts:** a Telegram message per headline on the topics a member switched on (hacks and outages, ETFs, regulation, US macro, exchanges; all off by default), at most `news_per_hour` (4) in an hour, official sources first. What counts, and from when, is the marks' rule; exchange news follows the same rule on its own topic. An edit is sent only when received less than an hour after the article was published. Queued within 10 minutes of receipt or not at all, and dropped when not sent within 10 minutes; none in quiet hours, once per item. One article can arrive from its own site and from Tree News: a headline with the same title (compared as beside a move) or the same link (without tracking parameters) as one the member was told in the last 24 hours, or as one queued with it, is skipped. Nothing in a headline becomes tappable in Telegram: no address, @name, hashtag, cashtag or bot command. It links to `/news`.

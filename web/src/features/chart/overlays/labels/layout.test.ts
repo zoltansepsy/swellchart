@@ -5,6 +5,8 @@ import { mulberry32 } from '@/test/candles'
 import {
   EDGE,
   GAP,
+  SMALL_HEIGHT,
+  SMALL_WIDTH,
   TIGHT_HEIGHT,
   columnWidth,
   createColumn,
@@ -338,6 +340,40 @@ describe('level column', () => {
   })
 })
 
+describe('a small phone pane', () => {
+  const book = [
+    level('long liquidation', 10, { rank: 1, keep: true, stays: true }),
+    level('long stop', 30, { rank: 2, keep: true, stays: true }),
+    level('long entry', 48, { rank: 3, keep: true }),
+    level('short entry', 52, { rank: 3, keep: true, warn: 'no stop' }),
+    level('long take profit', 80, { rank: 3.5, keep: true }),
+    level('short liquidation', 95, { rank: 1, keep: true, stays: true }),
+    level('price', 50, { kind: 'price', rank: 4, keep: true }),
+    level('invalid', 20, { kind: 'count', rank: 5 }),
+    level('target', 60, { kind: 'count', rank: 9 }),
+  ]
+
+  it('folds the farthest levels first, and keeps own stops, liquidations and warnings', () => {
+    const { rows, out } = column(book, view(300, 200))
+    expect(ids(out, rows).sort()).toEqual(
+      [
+        'long liquidation',
+        'long stop',
+        'price',
+        'short entry',
+        'short liquidation',
+        'long entry',
+      ].sort(),
+    )
+    expect(out.dropped).toBe(3)
+  })
+
+  it('leaves a larger pane as it is', () => {
+    const { out } = column(book, view(300, 300))
+    expect(out.length).toBe(book.length)
+  })
+})
+
 describe('narrow panes', () => {
   const NAMES = [
     ['Long stop', 'Long stop'],
@@ -636,7 +672,13 @@ describe('1,000 random panes', () => {
 
       // A label to keep is there whenever the labels to keep fit at all.
       const shownIds = new Set(slots.map((s) => s.row))
-      const toKeep = rows.filter((r) => r.keep)
+      // On a small pane only some of them stay (see "a small phone pane").
+      const small = width < SMALL_WIDTH && height < SMALL_HEIGHT
+      const toKeep = rows.filter((r) =>
+        small
+          ? r.keep && r.members.some((m) => m.stays || m.kind === 'price' || m.warn !== undefined)
+          : r.keep,
+      )
       const room = Math.floor((out.bottom - out.top + GAP) / (TIGHT_HEIGHT + GAP))
       if (toKeep.length <= room) {
         const stoodFor = slots.reduce((n, s) => n + s.count - 1, 0)

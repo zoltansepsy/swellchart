@@ -179,15 +179,15 @@ export default function CommandPalette({ search, onSearch, onAsk, onHelp }: Prop
             ))}
           </CommandGroup>
         ) : null}
-        <CommandGroup heading="Overlays">
+        <CommandGroup heading="Layers">
           <CommandItem onSelect={() => run(toggleGaps)}>
-            Gaps {showGaps ? 'off' : 'on'}
+            CME gaps {showGaps ? 'off' : 'on'}
             <CommandShortcut>G</CommandShortcut>
           </CommandItem>
           {analysis && (
             <>
               <CommandItem onSelect={() => run(toggleFvgs)}>
-                FVGs {showFvgs ? 'off' : 'on'}
+                Fair value gaps {showFvgs ? 'off' : 'on'}
                 <CommandShortcut>F</CommandShortcut>
               </CommandItem>
               <CommandItem onSelect={() => run(toggleScenarios)}>
@@ -197,7 +197,7 @@ export default function CommandPalette({ search, onSearch, onAsk, onHelp }: Prop
           )}
           {connected && (
             <CommandItem onSelect={() => run(togglePositions)}>
-              Positions {showPositions ? 'off' : 'on'}
+              Your position {showPositions ? 'off' : 'on'}
             </CommandItem>
           )}
         </CommandGroup>
@@ -225,10 +225,10 @@ export default function CommandPalette({ search, onSearch, onAsk, onHelp }: Prop
             }}
           />
         </CommandGroup>
-        <CommandGroup heading="Pivots">
+        <CommandGroup heading="Swing points">
           {(['off', 'coarse', 'medium', 'fine'] as PivotChoice[]).map((choice) => (
             <CommandItem key={choice} onSelect={() => run(() => setPivots(choice))}>
-              Pivots {choice}
+              Swing points {choice}
               {pivots === choice && <Check className="ml-auto" aria-label="Selected" />}
             </CommandItem>
           ))}

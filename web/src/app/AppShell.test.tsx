@@ -80,7 +80,6 @@ describe('AppShell on desktop', () => {
     expect(screen.getByRole('radio', { name: '4h' })).toHaveAttribute('aria-checked', 'true')
     await userEvent.keyboard('g')
     expect(useUi.getState().showGaps).toBe(false)
-    expect(screen.getByRole('button', { name: 'Gaps' })).toHaveAttribute('aria-pressed', 'false')
   })
 
   it('picks the default instrument and changes it from the watchlist', async () => {
