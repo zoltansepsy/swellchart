@@ -35,7 +35,7 @@ function Chart({ instrument = SPOT, timeframe }: StoryProps) {
       candles={candlesState(BARS[tf], { key: `${instrument.key}|${tf}` })}
       forming={false}
       overlays={<RoadMapLayer instrument={instrument} />}
-      legendExtra={[{ owner: 'roadmap', node: <RoadMapChip instrument={instrument} /> }]}
+      above={<RoadMapChip instrument={instrument} />}
     />
   )
 }

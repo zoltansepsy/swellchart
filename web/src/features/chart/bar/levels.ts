@@ -11,11 +11,15 @@ export interface Level {
   note: string
 }
 
-/** "75% away", with a decimal under 10%. */
+/** Past this a level is off any chart of today's prices: the words say so. */
+const FAR_PCT = 35
+
+/** "12% away", "75% far below"; with a decimal under 10%. */
 export function awayShort(price: number, close: number | null): string {
   if (close === null) return ''
   const pct = Math.abs(((price - close) / close) * 100)
-  return `${formatPct(pct, pct < 10 ? 1 : 0).replace(/^\+/, '')} away`
+  const size = formatPct(pct, pct < 10 ? 1 : 0).replace(/^\+/, '')
+  return `${size} ${pct > FAR_PCT ? `far ${price < close ? 'below' : 'above'}` : 'away'}`
 }
 
 export function invalidLevel(

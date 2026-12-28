@@ -1,11 +1,9 @@
-import { CandlestickChart, Loader2 } from 'lucide-react'
-import { Fragment, type ReactNode } from 'react'
+import { CandlestickChart } from 'lucide-react'
+import { type ReactNode } from 'react'
 
 import { EmptyState } from '@/components/EmptyState'
 import { ErrorState } from '@/components/ErrorState'
 import { ChartSkeleton } from '@/components/Skeletons'
-import { Button } from '@/components/ui/button'
-import { ChartLegend } from '@/features/chart/ChartLegend'
 import { PriceChart } from '@/features/chart/PriceChart'
 import { baseSymbol } from '@/features/gaps/chart/markets'
 import type { CandlesState } from '@/features/chart/useCandles'
@@ -16,7 +14,6 @@ import type { Timeframe } from '@/lib/contract'
 import { decimalsForTick } from '@/lib/format'
 import type { Instrument } from '@/lib/market'
 import type { ChartPane } from '@/stores/ui'
-import { useWholeCount } from '@/features/scenarios/chart/wholeCount'
 
 interface ChartViewProps {
   instrument: Instrument
@@ -24,7 +21,6 @@ interface ChartViewProps {
   candles: CandlesState
   live: { store: LiveTailStore; status: LiveStatus }
   panes: Record<ChartPane, boolean>
-  feedStale: boolean
   logScale?: boolean
   /** A side chart of the grid: no names at its levels. */
   quiet?: boolean
@@ -34,38 +30,23 @@ interface ChartViewProps {
    * Interactive rows at the end of the legend, one slot per owner (the scenario picker, #18's
    * toggles): additive, in the order given. Falsy nodes are skipped.
    */
-  legendExtra?: readonly LegendSlot[]
   /** Replay: the legend and the screen-reader summary say which bars these are, not "live". */
   replay?: { label: string }
-  /** A phone: no legend and no notices over the chart; the rows around it say them. */
-  bare?: boolean
 }
 
-export interface LegendSlot {
-  /** Who renders it: the React key, so owners never replace each other. */
-  owner: string
-  node: ReactNode
-}
-
-/** The screen body: the chart, its legend, and the loading, empty and error states. Props only. */
+/** The chart with its loading, empty and error states; the rows around it say the rest. Props only. */
 export function ChartView({
   instrument,
   timeframe,
   candles,
   live,
   panes,
-  feedStale,
   logScale,
   quiet,
   overlays,
-  legendExtra,
   replay,
-  bare = false,
 }: ChartViewProps) {
-  // "Whole count" says itself that it is loading older prices.
-  const wholeCountLoading = useWholeCount((s) => s.loading)
   const name = instrumentName(instrument)
-  const slots = legendExtra?.filter((slot) => slot.node) ?? []
   const decimals = decimalsForTick(instrument.tick_size)
   const hasNoData = candles.status === 'success' && candles.history.length === 0
   const delay = delayText(instrument)
@@ -92,18 +73,6 @@ export function ChartView({
         logScale={logScale}
         quiet={quiet}
       >
-        {!bare && (
-          <ChartLegend
-            name={name}
-            stream={live.status}
-            feedStale={feedStale}
-            statusOverride={replay?.label}
-            delay={delay}
-          >
-            {slots.length > 0 &&
-              slots.map((slot) => <Fragment key={slot.owner}>{slot.node}</Fragment>)}
-          </ChartLegend>
-        )}
         {overlays}
       </PriceChart>
 
@@ -123,27 +92,6 @@ export function ChartView({
             {name} has no {timeframe} bars stored yet. They appear once the data feed stores the
             first closed bar.
           </EmptyState>
-        </div>
-      )}
-
-      {!bare && candles.loadingOlder && !wholeCountLoading && (
-        <div
-          role="status"
-          className="absolute bottom-10 left-14 z-10 inline-flex items-center gap-2 rounded-md bg-chart-background/85 px-2 py-1 text-xs text-muted-foreground"
-        >
-          <Loader2 className="size-3 animate-spin" aria-hidden />
-          Loading older bars…
-        </div>
-      )}
-      {!bare && candles.olderError !== null && !candles.loadingOlder && (
-        <div
-          role="status"
-          className="absolute bottom-10 left-14 z-10 inline-flex items-center gap-2 rounded-md bg-chart-background/85 px-2 py-1 text-xs"
-        >
-          Older bars could not be loaded
-          <Button variant="outline" size="xs" onClick={candles.retry}>
-            Try again
-          </Button>
         </div>
       )}
     </div>

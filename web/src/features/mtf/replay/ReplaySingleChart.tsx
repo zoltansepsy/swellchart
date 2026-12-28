@@ -1,12 +1,16 @@
 import { PHONE_LANDSCAPE_QUERY } from '@/app/layout'
 import { ChartSkeleton } from '@/components/Skeletons'
+import { DesktopLayout } from '@/features/chart/bar/DesktopLayout'
+import { DesktopRows } from '@/features/chart/bar/DesktopRows'
+import { olderState } from '@/features/chart/bar/older'
 import { PhoneLayout } from '@/features/chart/bar/PhoneLayout'
 import { PhoneRows } from '@/features/chart/bar/PhoneRows'
-import type { PhoneSlots } from '@/features/chart/bar/rows'
+import type { DesktopSlots, PhoneSlots } from '@/features/chart/bar/rows'
 import { ChartCell } from '@/features/mtf/ChartCell'
+import { modelScenarios } from '@/features/mtf/modelScenarios'
 import { ReplayBar } from '@/features/mtf/replay/ReplayBar'
 import { useMainScenarioOrder, useMtfModel } from '@/features/mtf/useMtfModel'
-import { countsText, phoneReplayLabel } from '@/features/mtf/replay/text'
+import { countsText, phoneReplayLabel, replayLabel } from '@/features/mtf/replay/text'
 import type { CellCounts } from '@/features/mtf/summary'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import type { Timeframe } from '@/lib/contract'
@@ -26,7 +30,7 @@ export function ReplaySingleChart({ instrument }: { instrument: Instrument }) {
   useMainScenarioOrder(counts)
   const phone = useUi((s) => s.layoutMode === 'phone')
   const landscape = useMediaQuery(PHONE_LANDSCAPE_QUERY)
-  const chart = (slots?: PhoneSlots) =>
+  const chart = (slots?: PhoneSlots | DesktopSlots) =>
     model.time === null ? (
       <ChartSkeleton label="replay" />
     ) : (
@@ -39,32 +43,37 @@ export function ReplaySingleChart({ instrument }: { instrument: Instrument }) {
         counts={counts}
         analysed={model.summary?.analysed ?? false}
         syncId={null}
-        rows={
-          phone && slots ? (
+        rows={({ candles }) => {
+          const rows = {
+            instrument,
+            stream: 'unavailable' as const,
+            replayCounts: {
+              total: counts?.total ?? 0,
+              analysed: counts !== null,
+              note: countsNote(counts, model.time!, model.main),
+            },
+            scenarios: modelScenarios(model, counts),
+          }
+          const { older, retry } = olderState(candles)
+          if (!slots) return null
+          return phone ? (
             <PhoneRows
-              slots={slots}
-              instrument={instrument}
-              replay={phoneReplayLabel(model.time, model.stepTf)}
-              stream="unavailable"
-              replayCounts={{
-                total: counts?.total ?? 0,
-                analysed: counts !== null,
-                note: countsNote(counts, model.time, model.main),
-              }}
-              scenarios={{
-                status: model.status,
-                error: null,
-                retry: model.retry,
-                all: counts?.shown ? [...counts.shown] : [],
-                top: counts ? counts.shown.slice(0, 5) : [],
-                shown: counts ? [...counts.shown] : [],
-                highlighted: counts?.highlighted ?? null,
-                extra: null,
-                select: () => {},
-              }}
+              {...rows}
+              slots={slots as PhoneSlots}
+              replay={phoneReplayLabel(model.time!, model.stepTf)}
+              older={older}
+              onRetryOlder={retry}
             />
-          ) : undefined
-        }
+          ) : (
+            <DesktopRows
+              {...rows}
+              slots={slots as DesktopSlots}
+              replay={replayLabel(model.time!, model.stepTf)}
+              older={older}
+              onRetryOlder={retry}
+            />
+          )
+        }}
       />
     )
   const bar = (
@@ -80,10 +89,5 @@ export function ReplaySingleChart({ instrument }: { instrument: Instrument }) {
       <PhoneLayout instrument={instrument.key} landscape={landscape} chart={chart} footer={bar} />
     )
   }
-  return (
-    <div className="flex size-full flex-col">
-      <div className="relative min-h-0 flex-1">{chart()}</div>
-      {bar}
-    </div>
-  )
+  return <DesktopLayout chart={chart} footer={bar} />
 }

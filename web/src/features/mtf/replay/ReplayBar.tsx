@@ -103,6 +103,9 @@ export function ReplayBarView({
         <span className="price min-w-44 text-xs tabular-nums" data-testid="replay-time">
           {text}
         </span>
+        <span aria-hidden className="text-xs text-muted-foreground">
+          Speed
+        </span>
         <ToggleGroup
           type="single"
           variant="outline"

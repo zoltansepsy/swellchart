@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 
-import { ChartView, type LegendSlot } from '@/features/chart/ChartView'
+import { ChartView } from '@/features/chart/ChartView'
 import type { Bar } from '@/features/chart/candles'
 import type { CandlesState } from '@/features/chart/useCandles'
 import { createLiveTailStore } from '@/features/prices/liveTail'
@@ -8,6 +9,7 @@ import type { LiveStatus } from '@/features/prices/useLiveCandles'
 import type { Timeframe } from '@/lib/contract'
 import type { Instrument } from '@/lib/market'
 import { instruments } from '@/test/fixtures'
+import { cn } from '@/lib/utils'
 import { useUi } from '@/stores/ui'
 
 const BTC = instruments[0]!
@@ -19,11 +21,9 @@ export interface ChartStoryProps {
   status?: LiveStatus
   /** Adds a forming bar to the live store, as the stream would. */
   forming?: boolean
-  feedStale?: boolean
   overlays?: ReactNode
-  legendExtra?: readonly LegendSlot[]
-  /** No legend, as on a phone, whose rows stand around the chart. */
-  bare?: boolean
+  /** A row above the chart, for the chips a story shows. */
+  above?: ReactNode
   /** Fills its parent instead of the screen. */
   fill?: boolean
   /** Forces the log scale on, over the stored setting. */
@@ -37,10 +37,8 @@ export function ChartStory({
   candles,
   status = 'live',
   forming = true,
-  feedStale = false,
   overlays,
-  legendExtra,
-  bare = false,
+  above,
   fill = false,
   log = false,
 }: ChartStoryProps) {
@@ -66,20 +64,32 @@ export function ChartStory({
     }
     return s
   })
+  const [row, setRow] = useState<HTMLDivElement | null>(null)
   return (
-    <div className={fill ? 'size-full' : 'h-dvh'}>
-      <ChartView
-        instrument={instrument}
-        timeframe={timeframe}
-        candles={candles}
-        live={{ store, status }}
-        panes={panes}
-        logScale={log || logScale}
-        feedStale={feedStale}
-        overlays={overlays}
-        legendExtra={legendExtra}
-        bare={bare}
-      />
+    <div className={cn('flex flex-col', fill ? 'size-full' : 'h-dvh')}>
+      {/* Filled from inside the chart: some of what stands there reads it. */}
+      {above && (
+        <div
+          ref={setRow}
+          className="flex min-w-0 flex-wrap items-center gap-2 border-b px-2 py-1 *:max-w-full *:min-w-0"
+        />
+      )}
+      <div className="relative min-h-0 flex-1">
+        <ChartView
+          instrument={instrument}
+          timeframe={timeframe}
+          candles={candles}
+          live={{ store, status }}
+          panes={panes}
+          logScale={log || logScale}
+          overlays={
+            <>
+              {overlays}
+              {row && createPortal(above, row)}
+            </>
+          }
+        />
+      </div>
     </div>
   )
 }

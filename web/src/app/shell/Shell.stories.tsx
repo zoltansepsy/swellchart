@@ -52,6 +52,7 @@ export const HeaderDesktop = meta.story({
   ),
 })
 export const HeaderTablet = meta.story({
+  tags: ['desktop-only'],
   render: () => (
     <Frame>
       <ShellHeader mode="tablet" />

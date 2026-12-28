@@ -180,7 +180,8 @@ export class ChartController {
       },
       grid: { vertLines: { color: c.grid }, horzLines: { color: c.grid } },
       crosshair: this.crosshairOptions(c),
-      rightPriceScale: { borderColor: c.border },
+      // In a low pane the top number of a scale would be cut in half.
+      rightPriceScale: { borderColor: c.border, entireTextOnly: true },
       timeScale: {
         borderColor: c.border,
         rightOffset: RIGHT_OFFSET,
@@ -543,8 +544,6 @@ export class ChartController {
     if (this.destroyed) return
     this.phoneScale = wanted !== null
     this.ownLevels = wanted ?? []
-    // In the low panes of a phone the top number of a scale was cut in half.
-    this.chart.applyOptions({ rightPriceScale: { entireTextOnly: this.phoneScale } })
     this.appliedTop = -1
     this.candles.applyOptions({
       autoscaleInfoProvider:

@@ -131,12 +131,15 @@ function WholeCount({
       candles={candlesState(bars, { hasOlder: false, key: `${PERP.key}|${tf}` })}
       log={log}
       forming={false}
-      bare={phone}
       fill={phone}
-      legendExtra={[
-        { owner: 'scenarios', node: <ScenarioPicker state={picked} decimals={2} /> },
-        { owner: 'positions', node: mine ? <PositionChip instrument={PERP} /> : null },
-      ]}
+      above={
+        phone ? undefined : (
+          <>
+            <ScenarioPicker state={picked} />
+            {mine && <PositionChip instrument={PERP} />}
+          </>
+        )
+      }
       overlays={
         <>
           {slots && (

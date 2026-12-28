@@ -479,7 +479,7 @@ Include a colour-blind palette switch (blue and orange instead of green and red)
 
 - **Library.** TradingView Lightweight Charts v5, which supports multiple panes and plugin primitives for custom drawing ([v5 announcement](https://www.tradingview.com/blog/en/tradingview-lightweight-charts-version-5-50837), [pane primitives](https://tradingview.github.io/lightweight-charts/docs/plugins/pane-primitives)). Build gap zones, target zones, wave labels and invalidation lines as series or pane primitives. Show the TradingView attribution through the `attributionLogo` option, as its licence requires.
 - **Panes.** Price on top; optional volume, RSI and MACD panes below, resizable, on one shared time axis.
-- **Names on the price pane.** No two texts touch. A layer only asks for labels; one label layout places them all and draws them. No name goes under the legend, and what shows depends only on the state of the chart, not on the order it arrived in (price ticks aside, which move nothing for a few pixels).
+- **Names on the price pane.** No two texts touch. A layer only asks for labels; one label layout places them all and draws them. No name goes under the reading line, and what shows depends only on the state of the chart, not on the order it arrived in (price ticks aside, which move nothing for a few pixels).
   - **Levels** (your entry, stop, take profit and liquidation, plan levels, invalidation, targets, the price now, road map) are named in a column against the right scale, in price order, with a box on the scale for each and a leader line when a name had to move. Room is kept right of the newest candle. Without room the least important go first, in this order of importance: your own levels, the price now, the invalid level, the plan's stop and entry, then targets. Your stop, liquidation, entry, first two take profits and the plan's stop are never left out while the pane can hold them. A warning ("no stop", "old") is never cut: the name gets shorter. A target area is named by its near edge everywhere.
   - **Other names** (wave numbers, gaps, releases, news, the trend filter's strip, swing points) stand at their place. A name covers no candle; a wave number covers no candle body. A narrow strip at the newest candle stays free of names, except wave numbers and the names of counts that end there. The nearest open CME gap above and below the price are named first. One that has no room is shortened, else left out and counted: "+N more labels" opens the list.
   - **Whose a level is** shows in the word (Your, Plan, none), the form (filled, solid outline, dashed outline) and the line.
@@ -490,12 +490,12 @@ Include a colour-blind palette switch (blue and orange instead of green and red)
 - **Invalidation and targets.** A dashed level named “Invalid below” or “Invalid above”; targets as translucent bands and levels named “Target 1”.
 - **Gaps.** CME gaps as bands that extend right until filled, named with date and fill %; filled gaps fade out and are named in their card. FVGs are quieter and hide below a zoom threshold.
 - **Price scale.** It shows numbers only: its own and one box for each named level. Whole numbers above 10,000 while there are levels; the exact price is in the card.
-- **Crosshair readout.** OHLC, change %, and distance to the nearest invalidation, target and gap.
+- **Crosshair readout.** The reading line, top left: the candle under the pointer (else the newest) with its time and open, high, low, close, change %, volume, and RSI and MACD when their panes are on, each named. Its place is kept free of candles. Under it, while pointing: the pointer's price, how far it is from the price now and from the invalid level; otherwise the nearest gap. Distances in the rows are from the price now; a level more than 35% away also says “far below” or “far above”.
 - **Replay.** A time slider scrubs through scenario snapshots, so a user can watch how a count evolved bar by bar.
 - **Multi-timeframe.** Desktop: a 2 × 2 grid of timeframes with a synced crosshair and the selected scenario tree highlighted in all four. Phone: swipe between timeframes.
 - **Analytics charts.** Survival curves, calibration plots and backtest R-curves use visx or ECharts, styled with the same tokens.
 - **Performance.** Pan and zoom at 60 fps with 50,000 bars loaded; history loads lazily; overlays redraw only when their data changes.
-- **Releases.** A vertical mark at each release on 15m to 1d (see Market context), named at its foot; where names would touch the more important one stays and the other keeps a dot. On Bitcoin charts the legend's chip also names the market readings that are not normal.
+- **Releases.** A vertical mark at each release on 15m to 1d (see Market context), named at its foot; where names would touch the more important one stays and the other keeps a dot. On Bitcoin charts the warnings also name the market readings that are not normal.
 
 ### Layout
 
@@ -504,6 +504,22 @@ Include a colour-blind palette switch (blue and orange instead of green and red)
 | Desktop, 1280 px and up | Left rail: watchlist and timeframes. Centre: chart. Right inspector: the selected scenario, plan or gap. Bottom drawer: gap ledger, plans and news. Copilot in a right-hand drawer. |
 | Tablet, 768 to 1279 px | Chart plus one collapsible side panel. |
 | Phone, under 768 px | Full-width chart; bottom tab bar (Chart, Wave counts, Plans, Gaps, Copilot); details in draggable bottom sheets; turning to landscape opens a full-screen chart. |
+
+**The chart screen on a tablet and a desktop.** Nothing lies over the chart but the reading line and, under the
+shell, the banner about old data (the rows start below it). Above the chart:
+
+- The market row: name, price with its change and what that is over, the state of the price (live, late, stale,
+  reconnecting, replay), candle length, Indicators, “4 charts” and Replay. Older candles loading or failed are
+  said here, with “Try again”.
+- The counts' row: “Wave counts, ranked”, the five chips (and a chosen one outside them), “A ranking, not a
+  probability” and “Whole count”. Loading, failed, none, switched off and a market without counts are said here.
+- The chosen count: its sentence, the invalid level and the next target with how far they are, the figure measured
+  on past counts where there is one; then every warning in words (in the phone's order, never folded away; a press
+  says more) and the notes: a position on another market, the trend filter, the road map.
+- A grid chart has its own head (candle length, Main, next move, disagreement, reading); above the four stand the
+  market row and the warnings once.
+
+These rows read the same figures as the phone's, from one place.
 
 **The phone's chart screen.** Nothing lies over the chart. Above it: the price with what it is of and the main count,
 then a row for warnings. Below it: candle lengths, your position, the chosen count's levels, and the counts with
@@ -946,7 +962,7 @@ What surrounds the market, shown beside the analysis and never part of it: conte
 - **Changes.** A page read replaces the future dates of the years it lists; past releases stay. A page that is not fully understood, or would remove at least two more coming dates than it adds, in total or in any one year, stores nothing (a saved page: unless loaded with `--allow-removals`).
 - **May be out of date** when an event was never read, has no future date, or was last read longer ago than the shared setting allows; dates from a saved page, when they reach less than 45 days ahead or were loaded over 200 days ago. The card says so, and so does the chart's chip.
 - **Warning window**, shared, 2 hours before to 1 hour after: "moves are larger than usual around releases". It is shown on open plans and added to alerts about the market or an open position.
-- **Shown** in the "Market mood" card of the market panel, the time with its zone, a chip in the chart's legend when a release is within a day, and marks on the chart (15m to 1d; switched per browser; left out when zoomed so far out that they would crowd).
+- **Shown** in the "Market mood" card of the market panel, the time with its zone, a warning above the chart when a release is within a day, and marks on the chart (15m to 1d; switched per browser; left out when zoomed so far out that they would crowd).
 - **Heads-up alert:** per user, off by default, 60 minutes before, once per release, not sent during quiet hours.
 - **Daily brief:** the releases due in the next 24 hours.
 

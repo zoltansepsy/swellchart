@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -35,48 +35,32 @@ function state(over: Partial<ChartScenarios> = {}): ChartScenarios {
 beforeEach(resetStores)
 
 describe('ScenarioPicker', () => {
-  it('captions the bars and names each chip with plain labels', () => {
-    render(<ScenarioPicker state={state()} decimals={2} />)
-    expect(screen.getByText('Relative likelihood among current counts')).toBeInTheDocument()
+  it('names the ranking and each chip in plain words', () => {
+    render(<ScenarioPicker state={state()} />)
+    expect(screen.getByText('Wave counts, ranked')).toBeInTheDocument()
     const group = screen.getByRole('radiogroup', { name: 'Wave counts' })
-    expect(group).toHaveAccessibleDescription('Relative likelihood among current counts')
+    expect(group).toHaveAccessibleDescription('A ranking, not a probability')
     const radios = screen.getAllByRole('radio')
     expect(radios).toHaveLength(5)
     expect(radios[0]).toHaveAccessibleName(
       /^Count 1, impulse (up|down), wave 3 in progress, subwave 3 of 5, \d+% relative likelihood$/,
     )
     expect(radios[0]).toBeChecked()
+    expect(radios[0]).toHaveTextContent(/Count 1 \d+%/)
     expect(radios[1]).toHaveAccessibleName(/^Count 2, zigzag/)
   })
 
-  it('says there is no level when the invalidation is at or below zero', () => {
-    const low = { ...all[0]!, invalidation: { ...all[0]!.invalidation, price: 0 } }
-    render(<ScenarioPicker state={state({ highlighted: low })} decimals={2} />)
-    expect(screen.getByText(/Inv: no level above zero/)).toBeInTheDocument()
-  })
-
   it('shows the whole count only when asked, not on selection', async () => {
-    render(<ScenarioPicker state={state()} decimals={2} />)
+    render(<ScenarioPicker state={state()} />)
     await userEvent.click(screen.getAllByRole('radio')[1]!)
     expect(useWholeCount.getState().request).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Whole count' }))
     expect(useWholeCount.getState().request?.scenario).toBe(all[0])
   })
 
-  it('offers it behind the (i), where a phone has no room beside the chips', async () => {
-    render(<ScenarioPicker state={state()} decimals={2} />)
-    await userEvent.click(screen.getByRole('button', { name: 'About the bars, and Whole count' }))
-    await userEvent.click(
-      within(screen.getByRole('dialog')).getByRole('button', { name: 'Whole count' }),
-    )
-    expect(useWholeCount.getState().request?.scenario).toBe(all[0])
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  })
-
   it('arrow keys move to the next count and select it', async () => {
-    const { rerender } = render(<ScenarioPicker state={state()} decimals={2} />)
-    // Past "Whole count" and its hint, which stand on the caption's line before the chips.
-    await userEvent.tab()
+    const { rerender } = render(<ScenarioPicker state={state()} />)
+    // Past the hint beside the row's name.
     await userEvent.tab()
     await userEvent.tab()
     expect(screen.getAllByRole('radio')[0]).toHaveFocus()
@@ -85,51 +69,45 @@ describe('ScenarioPicker', () => {
     await waitFor(() => expect(screen.getAllByRole('radio')[1]).toHaveFocus())
     await userEvent.keyboard('{/ArrowRight}')
     expect(useUi.getState().selection).toEqual({ kind: 'scenario', id: all[1]!.scenario_id })
-    rerender(<ScenarioPicker state={state({ highlighted: all[1]! })} decimals={2} />)
+    rerender(<ScenarioPicker state={state({ highlighted: all[1]! })} />)
     expect(screen.getAllByRole('radio')[1]).toBeChecked()
   })
 
   it('clicking the already checked count still selects it', async () => {
-    render(<ScenarioPicker state={state()} decimals={2} />)
+    render(<ScenarioPicker state={state()} />)
     await userEvent.click(screen.getAllByRole('radio')[0]!)
     expect(useUi.getState().selection).toEqual({ kind: 'scenario', id: all[0]!.scenario_id })
   })
 
   it('adds a sixth chip for a lower-ranked highlighted count', () => {
-    render(<ScenarioPicker state={state({ highlighted: all[6]!, extra: all[6]! })} decimals={2} />)
+    render(<ScenarioPicker state={state({ highlighted: all[6]!, extra: all[6]! })} />)
     const radios = screen.getAllByRole('radio')
     expect(radios).toHaveLength(6)
     expect(radios[5]).toBeChecked()
     expect(radios[5]).toHaveAccessibleName(/^Count 7,/)
   })
 
-  it('describes the highlighted count', () => {
-    render(<ScenarioPicker state={state()} decimals={2} />)
-    expect(screen.getByText(/Inv [\d,.]+/)).toBeInTheDocument()
+  it('says when the counts are switched off, with the way back', async () => {
+    useUi.setState({ showScenarios: false })
+    render(<ScenarioPicker state={state()} off />)
+    await userEvent.click(screen.getByRole('button', { name: 'Show them' }))
+    expect(useUi.getState().showScenarios).toBe(true)
   })
 
   it('shows loading, an error with Retry, the 501 message and the empty state', async () => {
-    const { rerender } = render(
-      <ScenarioPicker state={state({ status: 'pending' })} decimals={2} />,
-    )
+    const { rerender } = render(<ScenarioPicker state={state({ status: 'pending' })} />)
     expect(screen.getByText('Loading wave counts')).toBeInTheDocument()
 
     const retry = vi.fn()
     rerender(
-      <ScenarioPicker
-        state={state({ status: 'error', error: new TypeError('x'), retry })}
-        decimals={2}
-      />,
+      <ScenarioPicker state={state({ status: 'error', error: new TypeError('x'), retry })} />,
     )
     expect(screen.getByText('Wave counts unavailable')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(retry).toHaveBeenCalled()
 
     rerender(
-      <ScenarioPicker
-        state={state({ status: 'error', error: new ApiError(501, 'later') })}
-        decimals={2}
-      />,
+      <ScenarioPicker state={state({ status: 'error', error: new ApiError(501, 'later') })} />,
     )
     expect(screen.getByText('Wave counts are not available yet')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
@@ -145,7 +123,7 @@ describe('ScenarioPicker', () => {
             if (runsOn) c.setQueryData(settingsKeys.analysis, { waves: { instruments: runsOn } })
           }}
         >
-          <ScenarioPicker state={empty} decimals={2} />
+          <ScenarioPicker state={empty} />
         </Providers>,
       )
     }
@@ -177,11 +155,5 @@ describe('ScenarioPicker', () => {
       view('ETHUSDT@binance-spot')
       expect(await screen.findByText('Wave counts are for Bitcoin only.')).toBeInTheDocument()
     })
-  })
-
-  it('puts the explanation of the bars in a popover for phones', async () => {
-    render(<ScenarioPicker state={state()} decimals={2} />)
-    await userEvent.click(screen.getByRole('button', { name: 'About the bars, and Whole count' }))
-    expect(await screen.findByText(/not a probability/)).toBeInTheDocument()
   })
 })

@@ -34,7 +34,6 @@ export function PhoneChartStory({
           <ChartStory
             {...chart}
             instrument={instrument}
-            bare
             fill
             overlays={
               <>

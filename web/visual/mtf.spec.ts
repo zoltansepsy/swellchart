@@ -112,7 +112,7 @@ const SHOTS: Shot[] = [
       await page.getByRole('region', { name: 'Replay' }).first().waitFor()
     },
   },
-  // The phone's strip and the conflict chip.
+  // The phone's strip.
   {
     story: 'chart-timeframe-strip--default',
     viewports: ['phone'],
@@ -122,14 +122,6 @@ const SHOTS: Shot[] = [
         .getByRole('radio', { name: /conflicts with/ })
         .first()
         .waitFor()
-    },
-  },
-  {
-    story: 'chart-conflict-chip--default',
-    viewports: ['tablet'],
-    themes: ['dark'],
-    ready: async (page) => {
-      await page.getByRole('button', { name: /^Conflict with/ }).waitFor()
     },
   },
   // The inspector's tree.
@@ -159,14 +151,6 @@ for (const { story, viewports, themes, palette = 'standard', ready } of SHOTS) {
     }
   }
 }
-
-test('the conflict chip opens its explanation', async ({ page }) => {
-  await page.setViewportSize(VIEWPORTS.tablet)
-  await openStory(page, 'chart-conflict-chip--default')
-  await page.getByRole('button', { name: /^Conflict with/ }).click()
-  await expect(page.getByText('Timeframes disagree')).toBeVisible()
-  await expect(page).toHaveScreenshot(shotName('chart-conflict-chip--open', 'tablet', 'dark'))
-})
 
 test('one crosshair on the grid shows on all four charts', async ({ page }) => {
   await page.setViewportSize(VIEWPORTS.desktop)

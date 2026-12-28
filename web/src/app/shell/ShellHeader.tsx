@@ -169,7 +169,8 @@ export function ShellHeader({ mode }: { mode: LayoutMode }) {
             pressed={sidePanel === 'watchlist'}
             onClick={() => setSidePanel(sidePanel === 'watchlist' ? 'closed' : 'watchlist')}
           />
-          <TimeframePicker />
+          {/* The chart has them in the row above it. */}
+          {!onChart && <TimeframePicker />}
           <div className="ml-auto flex items-center gap-2">
             <ConnectionStatus compact />
             <SearchButton withLabel={false} />

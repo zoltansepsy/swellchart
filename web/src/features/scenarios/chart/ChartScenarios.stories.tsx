@@ -112,7 +112,7 @@ function ChartWithScenarios() {
   return (
     <ChartStory
       candles={candlesState(daily)}
-      legendExtra={[{ owner: 'scenarios', node: <ScenarioPicker state={state} decimals={2} /> }]}
+      above={<ScenarioPicker state={state} />}
       overlays={
         state.status === 'success' ? (
           <>
@@ -179,16 +179,10 @@ export const PickerStates = meta.story({
   render: () => (
     <Providers>
       <div className="flex w-[34rem] max-w-full flex-col gap-4 rounded-md bg-chart-background p-3">
-        <ScenarioPicker state={state({ status: 'pending' })} decimals={2} />
-        <ScenarioPicker
-          state={state({ status: 'error', error: new TypeError('offline') })}
-          decimals={2}
-        />
-        <ScenarioPicker
-          state={state({ status: 'error', error: new ApiError(501, 'not built') })}
-          decimals={2}
-        />
-        <ScenarioPicker state={state({})} decimals={2} />
+        <ScenarioPicker state={state({ status: 'pending' })} />
+        <ScenarioPicker state={state({ status: 'error', error: new TypeError('offline') })} />
+        <ScenarioPicker state={state({ status: 'error', error: new ApiError(501, 'not built') })} />
+        <ScenarioPicker state={state({})} />
       </div>
     </Providers>
   ),

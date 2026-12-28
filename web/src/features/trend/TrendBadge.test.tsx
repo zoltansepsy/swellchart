@@ -2,12 +2,10 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { ChartTrendBadge, TrendBadge } from '@/features/trend/TrendBadge'
-import type { Instrument } from '@/lib/market'
+import { TrendBadge } from '@/features/trend/TrendBadge'
 import { queryKeys } from '@/lib/queryKeys'
 import type { TrendFilter } from '@/lib/trendFilter'
 import { fakeApi } from '@/test/fakeApi'
-import { instruments } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
 import { seedTrend, trendStates } from '@/test/trendFixtures'
 
@@ -81,25 +79,6 @@ describe('TrendBadge', () => {
       </Providers>,
     )
     await vi.waitFor(() => expect(calls).toHaveLength(1))
-    expect(screen.queryByRole('button')).not.toBeInTheDocument()
-  })
-})
-
-describe('ChartTrendBadge', () => {
-  const chart = (instrument: Instrument) =>
-    render(
-      <Providers seed={(c) => seedTrend(c)}>
-        <ChartTrendBadge instrument={instrument} />
-      </Providers>,
-    )
-
-  it('shows on a Bitcoin chart', () => {
-    chart(instruments[0]!)
-    expect(badge()).toBeInTheDocument()
-  })
-
-  it.each(['ETHUSDT', 'ES'])('shows nothing on a %s chart', (symbol) => {
-    chart({ ...instruments[0]!, symbol })
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 })
