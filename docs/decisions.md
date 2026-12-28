@@ -3,6 +3,19 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-28 · A help panel (#132)
+
+- **"On this screen" comes from the `used` field of each term**, checked against the screens: a few words a
+  newcomer meets first, with their hint, and the rest one press away. A chart shows far too many words for one list.
+- **Back closes the panel on a phone** by giving the open panel its own history entry. The other sheets have none,
+  so back still leaves the screen there.
+- **"Show me" goes to the screen, not to the spot.** It says when a word may not be there (no plan, no open gap),
+  without asking the server whether it is.
+- **The panel is 384 px wide on a desktop,** not the 400 of the picture: the width the app's sheets already have.
+- **"Start the tour again" and "Show all hints again"** come with the tour (pull request 11).
+- **Texts corrected:** a count's invalid level may end it on a touch or only on a close (an admin's setting and the
+  pattern decide), and the position on the chart has one switch for all its levels.
+
 ## 2026-12-28 · Settings, Bybit account, copilot and notifications in plain words (#132)
 
 - **"Followed markets" and "Watched markets"**, not "instruments": the word is not for beginners. URLs and

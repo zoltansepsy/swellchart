@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
+import { EXAMPLES } from '@/features/help/examples'
 import { SCORE_LABELS } from '@/features/help/scoreLabels'
 import { TERM_TEXTS } from '@/features/help/termTexts'
 import { label, shortLabel, TERMS, type TermKey } from '@/features/help/terms'
@@ -19,6 +20,7 @@ const texts: [string, string][] = [
     [`${key} hint`, TERM_TEXTS[key].hint],
     [`${key} longer text`, TERM_TEXTS[key].more ?? ''],
   ]),
+  ...Object.entries(EXAMPLES).map(([key, text]): [string, string] => [`${key} example`, text]),
   ...Object.entries(SCORE_LABELS).flatMap(([key, s]): [string, string][] => [
     [key, s.label],
     [`${key} technical name`, s.technical],
