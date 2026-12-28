@@ -117,6 +117,8 @@ def wants(
             return s.trend_filter
         case AlertType.RELEASE_HEADS_UP:
             return s.release_heads_up
+        case AlertType.PRICE_MOVE:
+            return s.price_move
         case AlertType.NEWS:
             return (
                 s.news_hack_outage
@@ -569,6 +571,7 @@ _NEAR_RELEASE = (
     AlertType.ROAD_MAP_CANCELLED,
     AlertType.POSITION_NO_STOP,
     AlertType.POSITION_NEAR_LIQUIDATION,
+    AlertType.PRICE_MOVE,
 )
 
 

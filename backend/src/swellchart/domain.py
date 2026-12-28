@@ -294,6 +294,7 @@ class AlertType(StrEnum):  # alert.type
     TREND_FILTER = "trend_filter"  # the trend filter's size limit changed (#112)
     RELEASE_HEADS_UP = "release_heads_up"  # a scheduled US release is near (#113)
     NEWS = "news"  # a headline on a topic the member asked for (#114)
+    PRICE_MOVE = "price_move"  # a sudden move of Bitcoin (#140)
 
 
 class ReleaseEvent(StrEnum):  # release_event.event

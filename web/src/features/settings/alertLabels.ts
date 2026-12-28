@@ -25,6 +25,7 @@ const TYPES: Record<AlertType, string> = {
   trend_filter: 'Trend filter',
   release_heads_up: 'Release soon',
   news: 'News',
+  price_move: 'Sudden move',
 }
 
 /** Dropped as outdated, these stopped being true; for the others, the feed changed again. */
@@ -37,7 +38,11 @@ const ACCOUNT_TYPES: ReadonlySet<AlertType> = new Set<AlertType>([
   'position_near_liquidation',
 ])
 
-export const alertTypeLabel = (type: AlertType): string => TYPES[type]
+/** Of use only just after what they tell of. */
+const SHORT_LIVED: ReadonlySet<AlertType> = new Set<AlertType>(['news', 'price_move'])
+
+// A type this version of the app does not know yet still shows as a notification.
+export const alertTypeLabel = (type: AlertType): string => TYPES[type] ?? 'Notification'
 
 /** What happened to an alert, in words. */
 export function alertStatusText(item: AlertItem, now: Date): string {
@@ -68,7 +73,7 @@ export function alertStatusText(item: AlertItem, now: Date): string {
           ? 'Dropped: no longer true'
           : 'Dropped: the feed changed again'
       if (item.reason === 'too_old')
-        return `Dropped: not sent within ${item.type === 'news' ? '10 minutes' : '24 hours'}`
+        return `Dropped: not sent within ${SHORT_LIVED.has(item.type) ? '10 minutes' : '24 hours'}`
       return 'Dropped: the data feed stayed stale'
   }
 }
