@@ -256,9 +256,13 @@ def tree(read: timedelta, since: timedelta) -> SourceState:
         (tree(timedelta(minutes=10), timedelta(hours=1)), False),
         # Back only after the time the headlines are taken from had begun.
         (tree(timedelta(), timedelta(minutes=5)), False),
+        # Switched off: neither connected nor not.
+        (replace(tree(timedelta(), timedelta(hours=1)), switched_off=True), None),
     ],
 )
-def test_whether_tree_was_connected(market: Market, state: SourceState, connected: bool) -> None:
+def test_whether_tree_was_connected(
+    market: Market, state: SourceState, connected: bool | None
+) -> None:
     market.news.sources[NewsSource.TREE] = state
     market.fall()
     market.run()
@@ -414,6 +418,29 @@ def test_the_list(client: TestClient, trader: Headers, market: Market) -> None:
     assert headline["topic"] == NewsTopic.ETF
     assert client.get("/price-moves?before=1", headers=trader).json()["moves"] == []
     assert client.get("/price-moves?limit=101", headers=trader).status_code == 422
+    assert client.get("/price-moves?since=2026-12-25T00:00:00Z").status_code == 401
+    # Ended then; both ends included.
+    end = move["ended_at"]
+    for query, count in [
+        (f"since={end}", 1),
+        (f"until={end}", 1),
+        ("since=2026-12-25T11:00:00Z&until=2026-12-25T13:00:00Z", 1),
+        ("since=2026-12-25T13:00:00Z", 0),
+        ("until=2026-12-25T11:00:00Z", 0),
+    ]:
+        found = client.get(f"/price-moves?{query}", headers=trader).json()
+        assert (len(found["moves"]), found["more"]) == (count, False), query
+    for since in (end, "2026-12-25T13:00:00Z"):
+        query = f"/price-moves?since={since}&until={end}"
+        assert client.get(query, headers=trader).status_code == 422, query
+    # Without a time zone nothing can be compared.
+    assert client.get("/price-moves?since=2026-12-25T13:00:00", headers=trader).status_code == 422
+    stored = market.moves.stored
+    stored.append(replace(stored[0], id=stored[0].id + 1))
+    first = client.get(f"/price-moves?since={end}&limit=1", headers=trader).json()
+    assert ([m["id"] for m in first["moves"]], first["more"]) == ([2], True)
+    rest = client.get(f"/price-moves?since={end}&limit=1&before=2", headers=trader).json()
+    assert ([m["id"] for m in rest["moves"]], rest["more"]) == ([1], False)
 
 
 def test_counts_plans_sizes_and_backtests_read_no_news_and_no_moves() -> None:

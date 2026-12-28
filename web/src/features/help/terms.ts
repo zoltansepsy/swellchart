@@ -139,6 +139,8 @@ export const TERMS = {
   'average-result': { label: 'Average result', unit: '× risk' },
   'result-per-plan': { label: 'Result per plan', unit: '× risk' },
   'worst-drop': { label: 'Worst drop', unit: '× risk' },
+  'time-in-trade': { label: 'Time in trade' },
+  'money-result': { label: 'Result in dollars', unit: 'USD' },
   cases: { label: 'cases', unit: 'number' },
   fit: { label: 'Reliability', unit: '%' },
   copilot: { label: 'Copilot' },

@@ -42,7 +42,7 @@ describe('the R curve', () => {
       { year: 2024, closed: 2, r: 1, total: 1 },
       { year: 2025, closed: 2, r: 2, total: 3 },
     ])
-    expect(curveSentence(points)).toContain('4 closed trades: ends at +3.00R, worst drop 2.00R')
+    expect(curveSentence(points)).toContain('4 closed trades: ends at +3.00, worst drop 2.00')
     expect(summary([])).toMatchObject({ n: 0, total: 0, drop: 0 })
   })
 

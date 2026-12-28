@@ -85,7 +85,7 @@ export function RoadMapsScreen() {
             {!form && newButton}
           </div>
           <p className="text-sm text-muted-foreground">
-            Your own scenario, followed on the chart. Not a trade signal.
+            Your own idea of the next months, followed on the chart. Not a trade signal.
           </p>
           {full && (
             <p className="text-sm text-muted-foreground">
@@ -110,10 +110,10 @@ export function RoadMapsScreen() {
           isEmpty={(list) => list.road_maps.length === 0}
           empty={
             form ? null : (
-              <EmptyState icon={Milestone} title="No road maps yet">
-                Write down a big-picture scenario as stages: each one a direction, a price zone and,
-                if you like, dates. It is drawn on the chart, and the app says which stage is
-                running and what would cancel it.
+              <EmptyState icon={Milestone} title="You have no road map">
+                Write down your own idea of the next months in two to five stages: each one a
+                direction, a price area and, if you like, dates. The app watches the levels and
+                tells you what happens. Press “New road map” to make one.
               </EmptyState>
             )
           }

@@ -28,7 +28,8 @@ const REASONS: Record<NewsSourceError, string> = {
 }
 
 /** The link if it is a web address, else null: then the title is shown as plain text. */
-export function externalHref(link: string): string | null {
+export function externalHref(link: string | null): string | null {
+  if (link === null) return null
   try {
     const url = new URL(link)
     return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null

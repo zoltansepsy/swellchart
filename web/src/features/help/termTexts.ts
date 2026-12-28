@@ -78,7 +78,7 @@ const PRICE_AND_CHART = group('Price and chart', {
   timeframe: {
     hint: 'How much time one candle covers.',
     more: 'Short candles show detail, long candles show the big picture. The app reads each length on its own, so the readings can differ.',
-    used: ['chart', 'counts', 'plans', 'gaps', 'backtests', 'settings', 'market-cap'],
+    used: ['chart', 'counts', 'plans', 'gaps', 'backtests', 'settings', 'market-cap', 'road-maps'],
     related: ['candle', 'different-ways'],
   },
   open: { hint: 'The first price of this candle.', used: ['chart'], related: ['candle'] },
@@ -204,7 +204,7 @@ const WAVE_COUNTS = group('Wave counts', {
   'wave-count': {
     hint: 'A way to read the chart: it splits the moves into numbered waves.',
     more: 'The method is called Elliott waves. It says that moves come in fives and corrections in threes. Many readings fit the same chart, so the app ranks several. It is a map, not a forecast.',
-    used: ['counts', 'chart', 'settings'],
+    used: ['counts', 'chart', 'settings', 'road-maps'],
     related: ['main-count', 'impulse', 'zigzag', 'wave-number'],
   },
   'whole-count': {
@@ -282,7 +282,7 @@ const WAVE_COUNTS = group('Wave counts', {
   invalid: {
     hint: 'If price goes past this level, the count is wrong and the app drops it.',
     more: 'For some counts touching the level is enough, or a candle must close past it: the count’s details say which. The app then marks the count Invalidated or Superseded. It is not a stop. Your own stop is a separate line. A count can also lose its rank before it is invalid.',
-    used: ['chart', 'counts', 'plans', 'settings'],
+    used: ['chart', 'counts', 'plans', 'settings', 'backtests'],
     related: ['stop', 'count-status'],
   },
   target: {
@@ -686,8 +686,8 @@ const APP = group('Road maps, backtests and the app', {
     related: ['won', 'average-result', 'worst-drop'],
   },
   won: {
-    hint: 'Of all closed trades, the share that ended in profit.',
-    more: 'Alone it says little: many small wins can be lost in one large loss. Read it with the average result.',
+    hint: 'Of all closed trades, the share that reached target 1 before the stop.',
+    more: 'After costs such a trade can, rarely, still end with a small loss. Alone the share says little: read it with the average result.',
     used: ['backtests'],
     related: ['average-result', 'cases'],
   },
@@ -708,6 +708,16 @@ const APP = group('Road maps, backtests and the app', {
     more: 'Ask yourself whether you would have kept going.',
     used: ['backtests'],
     related: ['r'],
+  },
+  'time-in-trade': {
+    hint: 'How long a trade was open, from entry to exit.',
+    more: 'The median is the middle one: half of the trades were shorter, half longer.',
+    used: ['backtests'],
+  },
+  'money-result': {
+    hint: 'What the closed trades would have made or lost on the account size you gave, after costs.',
+    more: 'Every trade is sized from the same starting amount: gains are not reinvested. Trades that ran at the same time are all counted, even if one account could not have held them all.',
+    used: ['backtests'],
   },
   cases: {
     hint: 'How many trades or counts a figure rests on.',

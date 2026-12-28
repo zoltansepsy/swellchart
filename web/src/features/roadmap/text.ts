@@ -100,7 +100,7 @@ export function stateText(map: RoadMap): string {
   if (map.status === 'done') return 'All stages done'
   if (map.status === 'cancelled') return 'Cancelled'
   const active = map.active!
-  return `Stage ${active.number} of ${map.stages.length} · ${active.entered ? 'reached' : 'waiting'}`
+  return `Stage ${active.number} of ${map.stages.length} · ${active.entered ? 'zone reached, not done yet' : 'waiting for price'}`
 }
 
 /** "Above 64,603.12 (your level)", "Below 31,000 (stage 1's low)". */

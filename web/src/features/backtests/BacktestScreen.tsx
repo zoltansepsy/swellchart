@@ -4,15 +4,17 @@ import { Link, useParams } from 'react-router'
 
 import { EmptyState } from '@/components/EmptyState'
 import { ErrorState } from '@/components/ErrorState'
+import { Hint } from '@/components/Hint'
 import { CardSkeleton } from '@/components/Skeletons'
 import { stampText } from '@/features/account/text'
 import { useBacktest } from '@/features/backtests/api'
 import { RunEnded } from '@/features/backtests/RunEnded'
 import { RunProgress } from '@/features/backtests/RunProgress'
 import { RunStatusBadge } from '@/features/backtests/RunStatusBadge'
-import { inOrder, STATUS_WORDS } from '@/features/backtests/startForm'
+import { STATUS_WORDS } from '@/features/backtests/startForm'
+import { candleList } from '@/features/backtests/words'
 import { formatUsd } from '@/features/plans/format'
-import { listText, marketText, rangeText, type Backtest } from '@/lib/backtests'
+import { marketText, rangeText, type Backtest } from '@/lib/backtests'
 import { formatClock } from '@/lib/format'
 
 // Loaded on demand, so a progress page brings no chart code.
@@ -62,12 +64,13 @@ function Header({ run }: { run: Backtest }) {
     <header className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <h1 className="text-xl font-semibold">Backtest #{run.id}</h1>
+        <Hint term="backtest" bare />
         <RunStatusBadge status={run.status} />
         <span className="text-sm">{rangeText(run.start, run.end)}</span>
       </div>
       <p className="text-sm text-muted-foreground">
         {marketText(run.instrument, run.plan_instrument)}
-        {run.timeframes && ` · ${listText(inOrder(run.timeframes))}`}
+        {run.timeframes && `. Candle lengths: ${candleList(run.timeframes)}`}.
       </p>
       {trimmed && (
         <p className="text-xs text-muted-foreground">

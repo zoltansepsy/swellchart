@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 
 import { ErrorState } from '@/components/ErrorState'
+import { Hint } from '@/components/Hint'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -17,6 +18,8 @@ import {
   yesterday,
   type StartValues,
 } from '@/features/backtests/startForm'
+import { candleName } from '@/features/backtests/words'
+import { label as termLabel, type TermKey } from '@/features/help/terms'
 import { Notice } from '@/features/settings/Notice'
 import { errorMessage } from '@/features/settings/messages'
 import { ApiError } from '@/lib/api'
@@ -49,8 +52,10 @@ function Field({
   label,
   error,
   hint,
+  term,
   children,
 }: {
+  term?: TermKey
   label: string
   error?: string
   hint?: string
@@ -63,7 +68,10 @@ function Field({
   const id = useId()
   return (
     <div className="flex flex-col gap-1">
-      <Label htmlFor={id}>{label}</Label>
+      <div className="flex items-center gap-2">
+        <Label htmlFor={id}>{label}</Label>
+        {term && <Hint term={term} name={label} bare />}
+      </div>
       {children({
         id,
         'aria-invalid': !!error,
@@ -216,11 +224,13 @@ export function StartPanel({
         </div>
       </div>
       <fieldset className="flex flex-col gap-1.5">
-        <legend className="mb-1.5 text-sm font-medium">Timeframes</legend>
+        <legend className="mb-1.5 text-sm font-medium">
+          <Hint term="timeframe">{termLabel('timeframe')}</Hint>
+        </legend>
         <ToggleGroup
           type="multiple"
           variant="outline"
-          aria-label="Timeframes"
+          aria-label="Candle lengths"
           className="flex-wrap"
           value={values.timeframes}
           onValueChange={(next: string[]) => {
@@ -236,9 +246,9 @@ export function StartPanel({
                 value={tf}
                 className="h-auto flex-col gap-0 px-3 py-1 data-[state=on]:border-primary"
               >
-                <span>{tf}</span>
+                <span>{candleName(tf)}</span>
                 <span className="price text-xs text-muted-foreground">
-                  {one ? `+${durationText(one.seconds)}` : '—'}
+                  {one ? `adds ${durationText(one.seconds)}` : '—'}
                 </span>
               </ToggleGroupItem>
             )
@@ -246,18 +256,19 @@ export function StartPanel({
         </ToggleGroup>
         {analysed.includes('15m') && (
           <p className="text-xs text-muted-foreground">
-            15m is most of the time, so it is off by default. Without it there are no 15m plans in
-            the report.
+            15m candles take most of the time, so they are off by default. Without them there are no
+            15m plans in the report.
           </p>
         )}
         {isAdmin && skipsATimeframe(values.timeframes, analysed) && (
           <p className="text-xs text-muted-foreground">
-            A calibration needs every timeframe from the lowest one up.
+            A calibration needs every candle length from the lowest one up.
           </p>
         )}
       </fieldset>
       <Field
         label="Account equity (USD)"
+        term="equity"
         error={errors.equity}
         // Not beside a figure the member has changed.
         hint={values.equity === String(equity) ? equityHint : undefined}
