@@ -758,6 +758,7 @@ export function layoutSpots(spots: readonly SpotLabel[], view: SpotView): Spots 
         const into = newest && target.x >= newest.x && target.x <= newest.x + newest.w
         if (newest && !into && crosses(leader, newest)) continue
       }
+      if (label.fits?.(box) === false) continue
       return { ...box, label, text, leader }
     }
     return null

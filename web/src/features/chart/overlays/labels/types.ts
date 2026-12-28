@@ -92,6 +92,11 @@ export interface SpotLabel {
    */
   leader?: (box: Box) => Point | null
   /**
+   * Refuses a place that the layout would take, for what only the label knows. Asked last, so it
+   * may cost more than `places`.
+   */
+  fits?: (box: Box) => boolean
+  /**
    * `short` is a mark rather than a name, such as a release's dot: it may lie over candles, so
    * that its card can still be reached.
    */

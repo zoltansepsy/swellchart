@@ -10,7 +10,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { Fact, FactGrid } from '@/components/Fact'
 import { Button } from '@/components/ui/button'
 import { instrumentName } from '@/features/instruments/instruments'
-import { useShowMarketOnChart } from '@/features/news/moves/showOnChart'
+import { useShowMoveOnChart } from '@/features/news/moves/showOnChart'
 import {
   CONTEXT,
   headlineCount,
@@ -80,23 +80,26 @@ function HeadlineRow({ headline: h, move }: { headline: MoveHeadline; move: Pric
   )
 }
 
-/** Everything about one move. */
-function MoveBody({
+/** Everything about one move: the same on the News screen and in the chart's card. */
+export function MoveBody({
   move: m,
   instrument,
   id,
+  onChart,
 }: {
   move: PriceMove
   instrument: Instrument | undefined
-  id: string
+  id?: string
+  /** In the chart's card: no way to the chart it is on, and two facts to a row. */
+  onChart?: boolean
 }) {
-  const showOnChart = useShowMarketOnChart()
+  const showOnChart = useShowMoveOnChart()
   const minutes = inMinutes(moveMinutes(m))
   const missing =
     m.tree_connected === true ? null : m.tree_connected === null ? NOT_IN_USE : NOT_CONNECTED
   return (
     <div id={id} className="flex flex-col gap-3 pt-1 pb-3">
-      <FactGrid>
+      <FactGrid className={onChart ? 'sm:grid-cols-2' : undefined}>
         <Fact
           term="sudden-move"
           label="Change"
@@ -142,20 +145,15 @@ function MoveBody({
       <p className="text-xs text-muted-foreground">
         {m.headlines.length > 0 ? NOT_THE_CAUSE : CONTEXT}
       </p>
-      {instrument && (
-        <div className="flex flex-col items-start gap-1">
-          <Button
-            variant="outline"
-            size="sm"
-            className="pointer-coarse:h-10"
-            onClick={() => showOnChart(instrument.key)}
-          >
-            Show on chart
-          </Button>
-          <p className="text-xs text-muted-foreground">
-            Opens the 15-minute chart at its newest candles, not at the time of the move.
-          </p>
-        </div>
+      {instrument && !onChart && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="self-start pointer-coarse:h-10"
+          onClick={() => showOnChart(m)}
+        >
+          Show on chart
+        </Button>
       )}
     </div>
   )

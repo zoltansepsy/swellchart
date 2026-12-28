@@ -23,8 +23,9 @@ export const CLICK_ORDER = {
   fvgs: 4,
   roadmap: 5,
   news: 6,
+  moves: 7,
   /** Marks with no click target of their own: a card and nothing else. */
-  marks: 7,
+  marks: 8,
 } as const
 
 export type TouchHit = PrimitiveHoveredItem & { externalId: string; distance: number }

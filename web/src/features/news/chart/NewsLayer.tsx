@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 
 import { useLayout } from '@/app/layout'
 import { CLICK_ORDER, useClickTarget } from '@/features/chart/clickTarget'
+import { useCardClose } from '@/features/chart/overlays/cardClose'
 import { ABOVE_RELEASES, NEWS_ROW } from '@/features/chart/overlays/bottomBand'
 import {
   useChart,
@@ -20,8 +21,6 @@ import type { MarksTimeframe } from '@/lib/news'
 import type { Logical } from 'lightweight-charts'
 
 const CARD_WIDTH = 288
-/** Keys that move the chart, and so the mark from under its card. */
-const MOVES = new Set(['ArrowLeft', 'ArrowRight', 'Home', 'End', '+', '-', '=', '_'])
 
 interface Open {
   /** The marks it shows. */
@@ -121,33 +120,7 @@ function NewsOverlay({ timeframe }: { timeframe: MarksTimeframe }) {
   })
   useCloseOnPan(close)
 
-  const isOpen = open !== null
-  useEffect(() => {
-    if (!isOpen) return
-    const frame = holder.current!.parentElement!
-    const onKey = (e: KeyboardEvent) => {
-      const target = e.target as Node
-      // Not the keys of a dialog that is open over the chart.
-      if (target !== document.body && !frame.contains(target)) return
-      if (e.key === 'Escape') {
-        // The card only: not the selection behind it.
-        e.stopPropagation()
-        close()
-      } else if (target === frame && MOVES.has(e.key)) close()
-    }
-    const onDown = (e: PointerEvent) => {
-      const target = e.target as Node
-      // Presses on the chart itself are the click target's.
-      if (holder.current?.contains(target) || chart.chartElement().contains(target)) return
-      close()
-    }
-    document.addEventListener('keydown', onKey, true)
-    document.addEventListener('pointerdown', onDown, true)
-    return () => {
-      document.removeEventListener('keydown', onKey, true)
-      document.removeEventListener('pointerdown', onDown, true)
-    }
-  }, [isOpen, close, chart])
+  useCardClose(holder, open !== null, close)
 
   const shown = open && data ? data.marks.filter((m) => open.ids.includes(m.id)) : []
   return (

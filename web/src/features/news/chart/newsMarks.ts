@@ -12,11 +12,11 @@ export function barsPerCell(barSpacing: number): number {
   return bars
 }
 
-export interface MarkGroup {
+export interface MarkGroup<T = NewsMark> {
   /** The bar of its newest mark, where its glyph is: never earlier than any of them. */
   bar: number
   /** Newest first. */
-  marks: NewsMark[]
+  marks: T[]
 }
 
 /**
@@ -26,13 +26,14 @@ export interface MarkGroup {
  * never regroups. A new mark can regroup older ones near it: its cell's glyph moves to its bar.
  * No mark is left out, except one that has no place on the chart.
  */
-export function groupMarks(
-  marks: readonly NewsMark[],
+export function groupMarks<T extends { at: string }>(
+  marks: readonly T[],
   cellSeconds: number,
   barSpacing: number,
   toBar: (seconds: number) => number | null,
-): MarkGroup[] {
-  const cells: { seconds: number; marks: NewsMark[] }[] = []
+  spacing = MIN_SPACING,
+): MarkGroup<T>[] {
+  const cells: { seconds: number; marks: T[] }[] = []
   let cell = NaN
   for (const mark of marks) {
     const seconds = Date.parse(mark.at) / 1000
@@ -41,12 +42,12 @@ export function groupMarks(
     else cells.push({ seconds, marks: [mark] })
     cell = index
   }
-  const groups: MarkGroup[] = []
+  const groups: MarkGroup<T>[] = []
   for (const { seconds, marks: own } of cells) {
     const bar = toBar(seconds)
     if (bar === null) continue
     const newer = groups.at(-1)
-    if (newer && (newer.bar - bar) * barSpacing < MIN_SPACING) newer.marks.push(...own)
+    if (newer && (newer.bar - bar) * barSpacing < spacing) newer.marks.push(...own)
     else groups.push({ bar, marks: own })
   }
   return groups
