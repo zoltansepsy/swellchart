@@ -5,6 +5,8 @@ import { ErrorState } from '@/components/ErrorState'
 import { PALETTE_PLACEHOLDER } from '@/components/palettePlaceholder'
 import { CommandDialog } from '@/components/ui/command-dialog'
 import { RenderBoundary } from '@/features/copilot/RenderBoundary'
+import { showHelp } from '@/features/help/helpStore'
+import type { TermKey } from '@/features/help/terms'
 import { useReturnFocus } from '@/hooks/useReturnFocus'
 import { reloadPage } from '@/lib/reload'
 import { useUi } from '@/stores/ui'
@@ -70,7 +72,16 @@ export function CommandPaletteHost() {
 
   /** The copilot's field takes focus then: the palette must not pull it back. */
   const asked = useRef(false)
+  /** A word chosen for the help panel, which opens once the palette is gone. */
+  const help = useRef<{ term: TermKey | null }>(null)
   const onCloseAutoFocus = (event: Event) => {
+    const wanted = help.current
+    help.current = null
+    if (wanted) {
+      // The focus goes back first, so that the panel can give it back there.
+      returnFocus(event)
+      return showHelp(wanted.term)
+    }
     if (!asked.current) return returnFocus(event)
     asked.current = false
     event.preventDefault()
@@ -94,6 +105,7 @@ export function CommandPaletteHost() {
             search={search}
             onSearch={setSearch}
             onAsk={() => (asked.current = true)}
+            onHelp={(term) => (help.current = { term })}
           />
         </Suspense>
       </RenderBoundary>

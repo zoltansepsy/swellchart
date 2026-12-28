@@ -129,7 +129,7 @@ describe('Hint with the keyboard', () => {
     show()
     await user.click(what())
     await user.click(screen.getByRole('button', { name: 'More in Help →' }))
-    expect(opener).toHaveBeenCalledWith('stop')
+    expect(opener).toHaveBeenCalledWith('stop', expect.any(HTMLButtonElement))
     expect(card()).toBeNull()
   })
 })

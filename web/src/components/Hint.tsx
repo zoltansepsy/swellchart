@@ -104,7 +104,7 @@ export function Hint({ term, live, children, name, bare, flow, className }: Hint
     if (byKey && mode === 'hover') focusCard()
   }
 
-  const body = <HintBody term={term} open={open} live={live} onLeave={close} />
+  const body = <HintBody term={term} open={open} live={live} onLeave={close} from={button} />
 
   return (
     <span
@@ -125,7 +125,7 @@ export function Hint({ term, live, children, name, bare, flow, className }: Hint
       <button
         ref={button}
         type="button"
-        data-hint
+        data-hint={term}
         aria-label={`What is ${spoken(title)}?`}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -215,11 +215,14 @@ function HintBody({
   open,
   live,
   onLeave,
+  from,
 }: {
   term: TermKey
   open: boolean
   live: ReactNode
   onLeave: () => void
+  /** The ?, which gets the focus back from the help panel. */
+  from: React.RefObject<HTMLButtonElement | null>
 }) {
   const { text, failed } = useTermText(term, open)
   const opener = useHelp((s) => s.opener)
@@ -240,7 +243,7 @@ function HintBody({
           className="self-start rounded-sm text-xs text-primary outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
           onClick={() => {
             onLeave()
-            opener(term)
+            opener(term, from.current)
           }}
         >
           More in Help →

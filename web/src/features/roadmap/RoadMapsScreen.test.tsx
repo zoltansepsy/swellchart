@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -10,6 +10,7 @@ import { fakeApi, type FakeHandler, type FakeResponse } from '@/test/fakeApi'
 import { resetStores } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
 import { roadMapList, roadMaps, seedRoadMaps } from '@/test/roadMapFixtures'
+import { hints, unlisted } from '@/test/helpHints'
 
 vi.mock('@/lib/supabase', () => ({
   supabase: { auth: { getSession: async () => ({ data: { session: null } }) } },
@@ -43,6 +44,16 @@ async function fillNew() {
 }
 
 describe('RoadMapsScreen', () => {
+  it('lists every word it has a hint for in the help panel', async () => {
+    show([roadMaps.waiting])
+    for (const fold of screen.queryAllByRole('button', { expanded: false })) {
+      fireEvent.click(fold)
+    }
+    await userEvent.keyboard('{Escape}')
+    expect(hints().length).toBeGreaterThan(0)
+    expect(unlisted('road-maps')).toEqual([])
+  })
+
   it('says there are none', () => {
     show([])
     expect(screen.getByText('You have no road map')).toBeInTheDocument()
