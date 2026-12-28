@@ -116,7 +116,7 @@ describe('the report', { timeout: 30_000 }, () => {
       'No account equity to size it with8',
       'Another reason7',
       'No valid stop6',
-      'Likelihood below the minimum5',
+      'Share of the ranking below the minimum5',
       'Could not be sized4',
     ])
   })

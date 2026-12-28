@@ -107,7 +107,7 @@ function Active({ map }: { map: RoadMap }) {
       </p>
       <p className="flex flex-wrap gap-x-4 text-sm text-muted-foreground">
         {window && <span>Dates: {window}</span>}
-        {late && <span>Running {late}</span>}
+        {late && <span>Timing: {late}</span>}
         {distance !== null && (
           <span>{distance === 0 ? distanceText(0) : `Zone: ${distanceText(distance)}`}</span>
         )}

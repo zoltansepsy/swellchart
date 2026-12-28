@@ -65,32 +65,32 @@ export function TuningCard({ tuning }: { tuning: Tuning }) {
                 <TableHeader>
                   <TableRow>
                     <TableHead scope="col">Period</TableHead>
-                    <TableHead scope="col" className="text-right whitespace-normal">
+                    <TableHead scope="col" className="px-1.5 text-right whitespace-normal">
                       Plans before
                     </TableHead>
-                    <TableHead scope="col" className="text-right whitespace-normal">
+                    <TableHead scope="col" className="px-1.5 text-right whitespace-normal">
                       Plans after
                     </TableHead>
-                    <TableHead scope="col" className="text-right whitespace-normal">
-                      Per plan before, × risk
+                    <TableHead scope="col" className="px-1.5 text-right whitespace-normal">
+                      Result before
                     </TableHead>
-                    <TableHead scope="col" className="text-right whitespace-normal">
-                      Per plan after, × risk
+                    <TableHead scope="col" className="px-1.5 text-right whitespace-normal">
+                      Result after
                     </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {tuning.plan_effect.map((e) => (
                     <TableRow key={e.period}>
-                      <TableHead scope="row" className="font-normal">
+                      <TableHead scope="row" className="font-normal whitespace-normal">
                         {PERIOD[e.period]}
                       </TableHead>
-                      <TableCell className="price text-right">{e.plans_before}</TableCell>
-                      <TableCell className="price text-right">{e.plans_after}</TableCell>
-                      <TableCell className="price text-right">
+                      <TableCell className="price px-1.5 text-right">{e.plans_before}</TableCell>
+                      <TableCell className="price px-1.5 text-right">{e.plans_after}</TableCell>
+                      <TableCell className="price px-1.5 text-right">
                         {rText(e.expectancy_before)}
                       </TableCell>
-                      <TableCell className="price text-right">
+                      <TableCell className="price px-1.5 text-right">
                         {rText(e.expectancy_after)}
                       </TableCell>
                     </TableRow>
@@ -98,8 +98,8 @@ export function TuningCard({ tuning }: { tuning: Tuning }) {
                 </TableBody>
               </Table>
               <p className="text-xs text-muted-foreground">
-                Results are per plan made, in times the risk. Only plans the new weights would drop
-                are taken out. Plans they would add are unknown.
+                Result: per plan made, in times the risk (× risk). Only plans the new weights would
+                drop are taken out. Plans they would add are unknown.
               </p>
             </>
           )}

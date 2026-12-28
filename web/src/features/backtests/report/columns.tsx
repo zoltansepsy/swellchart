@@ -47,13 +47,11 @@ export const PLAN_COLUMNS: Column<PlanStats>[] = [
   {
     key: 'average',
     header: 'Average win / loss, × risk',
-    term: 'r',
     cell: (s) => `${rText(s.avg_win_r)} / ${rText(s.avg_loss_r)}`,
   },
   {
     key: 'total',
     header: 'Total result, × risk',
-    term: 'r',
     cell: (s) => (s.closed ? rText(s.total_r) : '—'),
   },
   {

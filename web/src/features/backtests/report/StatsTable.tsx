@@ -61,7 +61,7 @@ function Disclosure({
       type="button"
       aria-expanded={open}
       onClick={onToggle}
-      className="flex items-center gap-1 rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      className="flex min-w-32 items-center gap-1 rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
     >
       <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       {label}
