@@ -49,10 +49,10 @@ export function SidePanel() {
                 <X />
               </Button>
             </div>
-            <TabsContent value="watchlist" className="min-h-0 overflow-y-auto">
+            <TabsContent value="watchlist" className="relative min-h-0 overflow-y-auto">
               <MarketPanel showTimeframes={false} onSelectInstrument={() => setPanel('closed')} />
             </TabsContent>
-            <TabsContent value="details" className="min-h-0 overflow-y-auto">
+            <TabsContent value="details" className="relative min-h-0 overflow-y-auto">
               <SelectionDetails />
             </TabsContent>
           </Tabs>

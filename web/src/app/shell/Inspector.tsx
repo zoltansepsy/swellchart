@@ -49,7 +49,7 @@ export function Inspector() {
               <X />
             </Button>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="relative min-h-0 flex-1 overflow-y-auto">
             <SelectionDetails />
           </div>
         </motion.aside>

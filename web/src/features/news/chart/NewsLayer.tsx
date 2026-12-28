@@ -157,7 +157,7 @@ function NewsOverlay({ timeframe }: { timeframe: MarksTimeframe }) {
         <button
           ref={button}
           type="button"
-          className="sr-only z-20 rounded-md border bg-popover text-xs text-popover-foreground focus-visible:not-sr-only focus-visible:absolute focus-visible:bottom-12 focus-visible:left-2 focus-visible:px-2 focus-visible:py-1 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+          className="sr-only top-0 left-0 z-20 rounded-md border bg-popover text-xs text-popover-foreground focus-visible:not-sr-only focus-visible:absolute focus-visible:top-auto focus-visible:bottom-12 focus-visible:left-2 focus-visible:px-2 focus-visible:py-1 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
           onClick={() => {
             const ids = primitive.inView().flatMap((g) => g.marks.map((m) => m.id))
             // Newest first, as the marks are.

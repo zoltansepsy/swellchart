@@ -526,9 +526,9 @@ switch (CME gaps, fair value gaps, wave counts, your position, road map, trend f
 swing points, the log scale and “What is on the chart now”. A phone has the same list in its Market sheet. What
 only Bitcoin has is not offered for other coins.
 
-**Open panels.** The inspector, the tablet's side panel and the Copilot slide over the screen; a chart under one is
-drawn that much narrower, so that its price axis and names stay beside it. A grid chart that would be left under
-240 px wide stays under the panel.
+**Open panels.** The inspector, the tablet's side panel and the Copilot slide over the screen; the chart screen is
+drawn that much narrower, so that its rows, the price axis and the names stay beside the panel. Where less than
+360 px would be left, the panel lies over the chart.
 
 **A small phone.** A price pane under 420 px wide and 240 px high shows at most six labels in the column: the levels
 farthest from the price go into “+n more labels” first; your own stop and liquidation, the price and labels with a

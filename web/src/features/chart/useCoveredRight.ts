@@ -2,14 +2,14 @@ import { useLayoutEffect, useState, type RefObject } from 'react'
 
 import { useUi } from '@/stores/ui'
 
-/** A chart narrower than this beside a panel is left under it: nothing could be read in it. */
-export const LEAST_WIDTH = 240
+/** A screen narrower than a small phone beside a panel is left under it. */
+export const LEAST_WIDTH = 360
 
-/** How many pixels of a chart a panel of this width, at the right edge of the screen, covers. */
-export function coveredWidth(chart: { left: number; right: number }, edge: number, panel: number) {
+/** How many pixels of a screen a panel of this width, at the right edge of `main`, covers. */
+export function coveredWidth(screen: { left: number; right: number }, edge: number, panel: number) {
   if (panel <= 0) return 0
-  const covered = Math.max(0, Math.round(chart.right - (edge - panel)))
-  return chart.right - chart.left - covered < LEAST_WIDTH ? 0 : covered
+  const covered = Math.max(0, Math.round(screen.right - (edge - panel)))
+  return screen.right - screen.left - covered < LEAST_WIDTH ? 0 : covered
 }
 
 /** The width in rem of the panel open over the right edge: the widths the shell gives them. */
@@ -23,8 +23,8 @@ function usePanelRem(): number {
 }
 
 /**
- * The pixels of this element that an open panel covers. Panels slide over the chart; the chart is
- * drawn that much narrower, so that its price axis, its boxes and its names stay beside them.
+ * The pixels of this element that an open panel covers. Panels slide over the screen; the chart
+ * screen draws that much narrower, so that its rows, price axis and names stay beside them.
  */
 export function useCoveredRight(ref: RefObject<HTMLElement | null>): number {
   const rem = usePanelRem()

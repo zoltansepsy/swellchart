@@ -5,9 +5,10 @@ Newest first. Each entry says what was decided, why, and what would change it.
 
 ## 2026-12-28 · Layers menu, left rail, open panels, small screens (#132)
 
-- **A chart under an open panel is drawn narrower** (not only its labels moved in): the price axis belongs to the
-  chart library and can only be beside a panel if the chart ends there. The plan had named `setCoveredRight`; this
-  does its job without a second way to place labels. A grid chart that would be left under 240 px stays under.
+- **Beside an open panel the chart screen is drawn narrower** (rows and chart, not only its labels moved in): the
+  price axis belongs to the chart library and can only be beside a panel if the chart ends there, and the panel
+  would also hide the Layers button. The plan had named `setCoveredRight`; this does its job without a second way
+  to place labels. Where less than 360 px would be left (a narrow tablet with the Copilot), the panel stays over.
 - **Layers is one name and one list**: the market row's menu, a phone's Market sheet, the command list. The rail's
   “Overlays” is gone, so the rail holds the markets, Market mood and the next release. Toggles are now named after
   their terms (“CME gaps”, “Fair value gaps”, “Your position”) and “Pivots” is “Swing points”.
@@ -19,6 +20,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Small grid cells show a short head** and the rest under the pointer. Both a narrow and a low cell count, so the
   threshold follows the cell and not the window.
 - **Zoom presses add up** also when they come faster than the chart draws.
+- **No stray scrollbars:** the hidden news button and the hidden sentences of the rail and the panels stood outside
+  their scroll areas, which gave the chart screen, and on a low window the whole page, a scrollbar with nothing to
+  scroll.
 
 ## 2026-12-28 · Desktop and tablet chart: rows instead of the floating legend (#132)
 
