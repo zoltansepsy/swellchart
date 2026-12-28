@@ -309,7 +309,9 @@ export default function HelpPanel() {
         </p>
         {searching ? (
           found.length > 0 ? (
-            <Words keys={found} texts={texts} hints />
+            <div className="pt-2">
+              <Words keys={found} texts={texts} hints />
+            </div>
           ) : (
             <div className="flex flex-col gap-3 pt-4 text-sm">
               <p>No word found. Try another one, or ask the copilot.</p>
