@@ -11,15 +11,21 @@ export interface Level {
   note: string
 }
 
-/** Past this a level is off any chart of today's prices: the words say so. */
-const FAR_PCT = 35
-
-/** "12% away", "75% far below"; with a decimal under 10%. */
-export function awayShort(price: number, close: number | null): string {
+/** "75% above the price", "3.3% below the price"; `short` leaves out "the price". */
+export function awayShort(price: number, close: number | null, short = false): string {
   if (close === null) return ''
-  const pct = Math.abs(((price - close) / close) * 100)
-  const size = formatPct(pct, pct < 10 ? 1 : 0).replace(/^\+/, '')
-  return `${size} ${pct > FAR_PCT ? `far ${price < close ? 'below' : 'above'}` : 'away'}`
+  const pct = ((price - close) / close) * 100
+  const size = formatPct(Math.abs(pct), Math.abs(pct) < 10 ? 1 : 0).replace(/^\+/, '')
+  if (Number(size.slice(0, -1)) === 0) return 'at the price'
+  return `${size} ${pct > 0 ? 'above' : 'below'}${short ? '' : ' the price'}`
+}
+
+/** "Target 1", "Targets 1 and 2": the first `count` of them. */
+export function targetsName(count: number): string {
+  const numbers = Array.from({ length: count }, (_, i) => i + 1)
+  return count === 1
+    ? `${shortLabel('target')} 1`
+    : `Targets ${numbers.slice(0, -1).join(', ')} and ${numbers.at(-1)}`
 }
 
 export function invalidLevel(
@@ -28,6 +34,7 @@ export function invalidLevel(
   decimals: number,
   /** The last closed candle stands past it. */
   passed: boolean,
+  short = false,
 ): Level {
   const price = s.invalidation.price
   const name = invalidLabel(invalidationSide(s))
@@ -35,7 +42,7 @@ export function invalidLevel(
   return {
     name,
     value: formatPrice(price, decimals),
-    note: passed ? 'already reached' : awayShort(price, close),
+    note: passed ? 'already reached' : awayShort(price, close, short),
   }
 }
 
@@ -44,13 +51,14 @@ export function targets(
   reached: ReadonlySet<number>,
   close: number | null,
   decimals: number,
+  short = false,
 ): Level[] {
   return s.targets.slice(0, MAX_TARGETS).map((_, i) => {
     const price = targetEdge(s, i)
     return {
       name: `${shortLabel('target')} ${i + 1}`,
       value: formatPrice(price, decimals),
-      note: reached.has(i) ? 'already reached' : awayShort(price, close),
+      note: reached.has(i) ? 'already reached' : awayShort(price, close, short),
     }
   })
 }
@@ -61,17 +69,13 @@ export function nextTarget(
   reached: ReadonlySet<number>,
   close: number | null,
   decimals: number,
+  short = false,
 ): Level {
-  const all = targets(s, reached, close, decimals)
+  const all = targets(s, reached, close, decimals, short)
   if (all.length === 0) return { name: shortLabel('target'), value: 'none', note: '' }
   const open = all.find((_, i) => !reached.has(i))
   if (open) return open
-  const numbers = all.map((_, i) => i + 1)
-  const name =
-    numbers.length === 1
-      ? `${shortLabel('target')} 1`
-      : `Targets ${numbers.slice(0, -1).join(', ')} and ${numbers.at(-1)}`
-  return { name, value: 'Already reached', note: '' }
+  return { name: targetsName(all.length), value: 'Already reached', note: '' }
 }
 
 const RANKS = ['first', 'second', 'third', 'fourth', 'fifth']

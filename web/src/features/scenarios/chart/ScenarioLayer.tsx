@@ -17,14 +17,19 @@ import {
   describeObject,
   invalidationSide,
   liveEnds,
+  MAX_TARGETS,
   nearestTarget,
   parseObjectId,
   summarySentence,
+  targetEdge,
 } from '@/features/scenarios/chart/drawing'
 import { useReachedTargets } from '@/features/scenarios/chart/useReachedTargets'
 import { countSpots } from '@/features/scenarios/chart/spots'
 import { useWholeCount } from '@/features/scenarios/chart/wholeCount'
 import { hasLevel } from '@/features/scenarios/format'
+import { passedWarning } from '@/features/scenarios/plain'
+import { targetsName } from '@/features/chart/bar/levels'
+import { useClosedClose } from '@/features/chart/useClosedClose'
 import { invalidLabel, type TermKey } from '@/features/help/terms'
 import type { Logical } from 'lightweight-charts'
 import { WavePrimitive } from '@/features/scenarios/chart/WavePrimitive'
@@ -160,15 +165,34 @@ export function ScenarioLayer({ shown, highlighted, total, hidePassed }: Scenari
   )
   useMarks('scenarios', source)
 
-  useReadoutSlot('invalidation', () =>
-    highlighted && hasLevel(highlighted.invalidation.price)
-      ? {
-          price: highlighted.invalidation.price,
-          label: invalidLabel(invalidationSide(highlighted)),
-        }
-      : null,
+  const last = useClosedClose()
+  const broken = highlighted !== null && passedWarning(highlighted, last) !== null
+  useReadoutSlot(
+    'invalidation',
+    () =>
+      highlighted && hasLevel(highlighted.invalidation.price)
+        ? {
+            price: highlighted.invalidation.price,
+            label: invalidLabel(invalidationSide(highlighted)),
+            ...(broken ? { note: 'already reached', warn: true } : {}),
+          }
+        : null,
+    `${id}|${broken}`,
   )
-  useReadoutSlot('target', (ref) => (highlighted ? nearestTarget(highlighted, ref) : null))
+  const reached = useReachedTargets(highlighted)
+  useReadoutSlot(
+    'target',
+    (ref) => {
+      if (!highlighted) return null
+      const count = Math.min(highlighted.targets.length, MAX_TARGETS)
+      if (count > 0 && reached.size === count) {
+        const price = targetEdge(highlighted, count - 1)
+        return { price, text: `${targetsName(count)} already reached` }
+      }
+      return nearestTarget(highlighted, ref, reached)
+    },
+    `${id}|${[...reached].join()}`,
+  )
   useSummaryLine('scenarios', summarySentence(highlighted, total ?? shown.length, decimals))
 
   return <ZoneOverlay zones={drawing.zones} primitive={zones} />

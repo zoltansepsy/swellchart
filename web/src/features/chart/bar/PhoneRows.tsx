@@ -69,7 +69,7 @@ export function PhoneRows(props: PhoneRowsProps) {
     phrase,
     notAnalysed,
     showScenarios,
-  } = useChartFacts(props)
+  } = useChartFacts(props, { risk: true })
   const texts = warnings.map((w) => w.text)
 
   // The candles first; the own stops, entries and nearest take profits where they fit.

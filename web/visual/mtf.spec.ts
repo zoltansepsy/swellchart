@@ -174,3 +174,37 @@ test('swiping the strip left moves to the next higher timeframe', async ({ page 
   await page.mouse.up()
   await expect(page.getByRole('radio', { name: /^4h/ })).toBeChecked()
 })
+
+// A grid chart's head keeps its height whatever stands under the pointer.
+for (const width of [1056, 1280, 1440]) {
+  test(`grid charts keep their height under the pointer at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 })
+    await openStory(page, 'chart-timeframe-grid--default', 'dark', 'standard')
+    await charts(4)(page)
+    const heights = () =>
+      page
+        .locator('.tv-lightweight-charts')
+        .evaluateAll((all) => all.map((c) => Math.round(c.getBoundingClientRect().height)))
+    const before = await heights()
+    const all = await page.locator('.tv-lightweight-charts').all()
+    for (const chart of all) {
+      const box = (await chart.boundingBox())!
+      // Candles with short and long numbers, high and low, and the empty room right of them.
+      for (const [x, y] of [
+        [0.05, 0.2],
+        [0.3, 0.8],
+        [0.55, 0.4],
+        [0.7, 0.6],
+        [0.85, 0.3],
+      ] as const) {
+        await page.mouse.move(box.x + box.width * x, box.y + box.height * y)
+        await page.evaluate(
+          () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+        )
+        expect(await heights()).toEqual(before)
+      }
+    }
+    await page.mouse.move(2, 2)
+    await expect.poll(heights).toEqual(before)
+  })
+}

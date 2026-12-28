@@ -2,13 +2,7 @@ import type { UTCTimestamp } from 'lightweight-charts'
 import { describe, expect, it } from 'vitest'
 
 import type { Bar } from '@/features/chart/candles'
-import {
-  barReadout,
-  describeBar,
-  distancePct,
-  nearestLevel,
-  streamStatusLabel,
-} from '@/features/chart/readout'
+import { describeBar, distancePct, nearestLevel, streamStatusLabel } from '@/features/chart/readout'
 
 const bar = (time: number, close: number, spike = false): Bar => ({
   time: time as UTCTimestamp,
@@ -20,15 +14,6 @@ const bar = (time: number, close: number, spike = false): Bar => ({
   spike,
 })
 const DAY = Date.UTC(2026, 11, 21) / 1000
-
-describe('barReadout', () => {
-  it('measures the change against the previous close', () => {
-    const bars = [bar(DAY - 86400, 100), bar(DAY, 105)]
-    expect(barReadout(bars, 1)?.changePct).toBeCloseTo(5)
-    expect(barReadout(bars, 0)?.changePct).toBeNull()
-    expect(barReadout(bars, 2)).toBeNull()
-  })
-})
 
 describe('distancePct and nearestLevel', () => {
   it('signs the distance', () => {

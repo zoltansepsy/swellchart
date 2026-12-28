@@ -5,11 +5,10 @@ import { useUi } from '@/stores/ui'
  * scrolled, so it is scrolled back; one that is opening must not be: it is still outside the frame,
  * and the browser would scroll the chart sideways to reach it.
  */
-export function showContextCard(layout: 'phone' | 'tablet') {
+export function showContextCard() {
   const ui = useUi.getState()
-  const open = layout === 'phone' ? ui.marketSheetOpen : ui.sidePanel === 'watchlist'
-  if (layout === 'phone') ui.setMarketSheetOpen(true)
-  else ui.setSidePanel('watchlist')
+  const open = ui.sidePanel === 'watchlist'
+  ui.setSidePanel('watchlist')
   if (!open) return
   requestAnimationFrame(() =>
     document.querySelector('[data-context-card]')?.scrollIntoView?.({ block: 'nearest' }),

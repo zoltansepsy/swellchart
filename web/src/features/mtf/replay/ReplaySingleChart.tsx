@@ -51,6 +51,8 @@ export function ReplaySingleChart({ instrument }: { instrument: Instrument }) {
               total: counts?.total ?? 0,
               analysed: counts !== null,
               note: countsNote(counts, model.time!, model.main),
+              nextMove: counts?.nextMove ?? null,
+              conflicts: counts?.conflicts ?? [],
             },
             scenarios: modelScenarios(model, counts),
           }
@@ -68,6 +70,7 @@ export function ReplaySingleChart({ instrument }: { instrument: Instrument }) {
             <DesktopRows
               {...rows}
               slots={slots as DesktopSlots}
+              loading={candles.status === 'pending'}
               replay={replayLabel(model.time!, model.stepTf)}
               older={older}
               onRetryOlder={retry}

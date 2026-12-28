@@ -50,3 +50,19 @@ describe('the warnings of the phone chart', () => {
     })
   })
 })
+
+describe('the words of the warnings', () => {
+  it('name the market mood and the replay disagreement', () => {
+    const { warnings } = phoneWarnings({
+      ...nothing,
+      market: ['Crowded long', 'Tense'],
+      replayDisagrees: { with: ['4h'], detail: 'x' },
+    })
+    expect(warnings.map((w) => w.text)).toEqual([
+      'Disagrees with 4h',
+      'Market mood: crowded long',
+      'Market mood: tense',
+    ])
+    expect(warnings[1]!.detail).toContain('The Market mood card has the figures.')
+  })
+})

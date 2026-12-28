@@ -4,32 +4,6 @@ import { formatBarTime } from '@/features/chart/timeFormat'
 import type { StreamStatus } from '@/features/prices/klineSocket'
 import type { Timeframe } from '@/lib/contract'
 
-export interface BarReadout {
-  open: number
-  high: number
-  low: number
-  close: number
-  volume: number
-  spike: boolean
-  /** Against the previous bar's close; null for the first loaded bar. */
-  changePct: number | null
-}
-
-export function barReadout(bars: readonly Bar[], index: number): BarReadout | null {
-  const bar = bars[index]
-  if (!bar) return null
-  const prev = bars[index - 1]?.close
-  return {
-    open: bar.open,
-    high: bar.high,
-    low: bar.low,
-    close: bar.close,
-    volume: bar.volume,
-    spike: bar.spike,
-    changePct: prev ? ((bar.close - prev) / prev) * 100 : null,
-  }
-}
-
 /** Percent distance from `ref` to `level`: positive when the level is above. */
 export function distancePct(level: number, ref: number): number {
   return ((level - ref) / ref) * 100

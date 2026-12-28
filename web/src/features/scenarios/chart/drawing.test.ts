@@ -294,6 +294,8 @@ describe('texts', () => {
     const named = buildDrawing([s], s).levels.find((l) => l.id.endsWith('|t0'))!
     expect(nearestTarget(s, up(125))!.price).toBe(named.price)
     expect(nearestTarget({ ...s, targets: [] }, 1)).toBeNull()
+    // A target price has been at is not the next one.
+    expect(nearestTarget(s, up(115), new Set([0]))!.label).toBe('Target 2')
   })
   it('toTime reads an ISO string as seconds', () => {
     expect(toTime('2026-12-21T00:00:00Z')).toBe(1797811200)

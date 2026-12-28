@@ -92,12 +92,13 @@ export function MultiTimeframeGrid({ instrument }: { instrument: Instrument }) {
                   onMakeMain={() => setTimeframe(tf)}
                   extra={
                     tf === model.main
-                      ? ({ stream }) => (
+                      ? ({ stream, candles }) => (
                           <DesktopRows
                             grid
                             slots={slots}
                             instrument={instrument}
                             stream={stream}
+                            loading={candles.status === 'pending'}
                             scenarios={modelScenarios(model, mainCounts)}
                             replay={
                               model.replayActive && model.time !== null

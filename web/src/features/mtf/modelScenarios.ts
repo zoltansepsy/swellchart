@@ -5,15 +5,18 @@ import type { ChartScenarios } from '@/features/scenarios/chart/useChartScenario
 import { useUi } from '@/stores/ui'
 
 export function modelScenarios(model: MtfModel, counts: CellCounts | null): ChartScenarios {
+  const top = counts ? counts.shown.slice(0, 5) : []
+  const chosen = counts?.highlighted ?? null
   return {
     status: model.status,
     error: null,
     retry: model.retry,
     all: counts?.shown ? [...counts.shown] : [],
-    top: counts ? counts.shown.slice(0, 5) : [],
+    top,
     shown: counts ? [...counts.shown] : [],
-    highlighted: counts?.highlighted ?? null,
-    extra: null,
+    highlighted: chosen,
+    // A count ranked below the fifth has its own chip.
+    extra: chosen && !top.some((s) => s.scenario_id === chosen.scenario_id) ? chosen : null,
     select: (id) => useUi.getState().select({ kind: 'scenario', id }),
   }
 }

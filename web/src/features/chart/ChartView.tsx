@@ -26,11 +26,7 @@ interface ChartViewProps {
   quiet?: boolean
   /** Overlays (gaps, scenarios, plan levels): children of the chart, with `useChart`. */
   overlays?: ReactNode
-  /**
-   * Interactive rows at the end of the legend, one slot per owner (the scenario picker, #18's
-   * toggles): additive, in the order given. Falsy nodes are skipped.
-   */
-  /** Replay: the legend and the screen-reader summary say which bars these are, not "live". */
+  /** Replay: the screen-reader summary say which bars these are, not "live". */
   replay?: { label: string }
 }
 

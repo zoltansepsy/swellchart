@@ -19,6 +19,10 @@ interface ScenarioPickerProps {
   state: ChartScenarios
   /** Said instead, when the counts' layer is off. */
   off?: boolean
+  /** A replayed chart: it has no whole count to show. */
+  replay?: boolean
+  /** Said without counts, when nothing was analysed by the replay's time. */
+  notAnalysed?: boolean
 }
 
 /** "Count 1, impulse up, wave 3 in progress, 41% relative likelihood": plain labels, no glyphs. */
@@ -66,7 +70,12 @@ function NoCounts({ timeframe }: { timeframe: string }) {
  * The counts' row above the chart: the top five and the chosen one outside them, one tab stop,
  * arrows move between counts and select. The figures are shares of a ranking, not probabilities.
  */
-export function ScenarioPicker({ state, off = false }: ScenarioPickerProps) {
+export function ScenarioPicker({
+  state,
+  off = false,
+  replay = false,
+  notAnalysed = false,
+}: ScenarioPickerProps) {
   const captionId = useId()
   const timeframe = useUi((s) => s.timeframe)
   const instrument = useUi((s) => s.instrument)
@@ -108,7 +117,13 @@ export function ScenarioPicker({ state, off = false }: ScenarioPickerProps) {
       </p>
     )
   }
-  if (state.top.length === 0) return <NoCounts timeframe={timeframe} />
+  if (state.top.length === 0) {
+    return notAnalysed ? (
+      <p className="text-xs text-muted-foreground">Not analysed at this time.</p>
+    ) : (
+      <NoCounts timeframe={timeframe} />
+    )
+  }
 
   const { highlighted, extra } = state
   return (
@@ -139,7 +154,7 @@ export function ScenarioPicker({ state, off = false }: ScenarioPickerProps) {
       <p id={captionId} className="text-xs text-muted-foreground">
         A ranking, not a probability
       </p>
-      {highlighted && (
+      {highlighted && !replay && (
         <span className="flex items-center gap-1">
           <Button
             size="sm"

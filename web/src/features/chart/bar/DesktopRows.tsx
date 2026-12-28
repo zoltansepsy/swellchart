@@ -19,19 +19,19 @@ import { PriceChange } from '@/features/chart/bar/PriceChange'
 import { Reading } from '@/features/chart/bar/Reading'
 import type { DesktopRow, DesktopSlots } from '@/features/chart/bar/rows'
 import { useChartFacts, type ChartFactsProps } from '@/features/chart/bar/useChartFacts'
-import type { Warning } from '@/features/chart/bar/warnings'
+import { useLasting } from '@/features/chart/bar/useStatus'
+import { moodText, type Warning } from '@/features/chart/bar/warnings'
 import { useChart } from '@/features/chart/overlays/hooks'
 import { showContextCard } from '@/features/context/chart/showCard'
 import { STATUS_TITLE } from '@/features/chart/readout'
 import { baseSymbol } from '@/features/gaps/chart/markets'
-import { invalidLabel, label } from '@/features/help/terms'
+import { label } from '@/features/help/terms'
 import { instrumentName } from '@/features/instruments/instruments'
 import { ChartModeButtons } from '@/features/mtf/ChartModeButtons'
 import { RoadMapChip } from '@/features/roadmap/chart/RoadMapChip'
 import { ScenarioPicker } from '@/features/scenarios/chart/ScenarioPicker'
-import { invalidationSide } from '@/features/scenarios/chart/drawing'
 import { formatWaveRefs, capitalize } from '@/features/scenarios/notation'
-import { scenarioTitle } from '@/features/scenarios/format'
+import { DIRECTION_ARROW, scenarioTitle } from '@/features/scenarios/format'
 import { calibratedName, countPhrase } from '@/features/scenarios/plain'
 import { TrendBadge } from '@/features/trend/TrendBadge'
 import { formatPct } from '@/lib/format'
@@ -64,6 +64,9 @@ function MarketRow({
   const { store, decimals, timeframe } = useChart()
   const latest = useStore(store, (s) => s.latest)
   const { status, market, live } = facts
+  // A start connects for a moment: its "as of" would move the chart for nothing.
+  const connectingLong = useLasting(stream === 'connecting')
+  const asOf = stream === 'connecting' && !connectingLong ? null : status.asOf
   const pct = latest?.prevClose
     ? ((latest.bar.close - latest.prevClose) / latest.prevClose) * 100
     : null
@@ -77,11 +80,12 @@ function MarketRow({
           <>
             <LivePrice
               flush
+              noArrow
               value={latest.bar.close}
               decimals={decimals}
               className={cn('text-base font-semibold', status.old && 'text-muted-foreground')}
             />
-            {!status.asOf && pct !== null && (
+            {!asOf && pct !== null && (
               <span className={cn('text-xs', pct > 0 && 'text-bull', pct < 0 && 'text-bear')}>
                 <PriceChange pct={pct} timeframe={timeframe} replay={!live} />
               </span>
@@ -98,7 +102,7 @@ function MarketRow({
           )}
         >
           {state}
-          {status.asOf && `, ${status.asOf}`}
+          {asOf && `, ${asOf}`}
         </span>
       </p>
       {older && (
@@ -173,9 +177,10 @@ function NotesRow({
   const { warnings, conflicts, context, live } = facts
   // The grid's own header says which candle lengths disagree.
   const disagree = new Set(conflicts.map((c) => c.summary))
-  const mood = new Set([...context.words, context.calendar])
+  const mood = new Set([...context.words.map(moodText), context.calendar])
   const action = (w: Warning) => {
-    if (disagree.has(w.detail) && layout === 'desktop') {
+    const conflict = disagree.has(w.detail) || w.text.startsWith('Disagrees with ')
+    if (conflict && layout === 'desktop') {
       return { text: 'Open 4 charts', run: () => useUi.getState().setChartLayout('grid') }
     }
     if (w.text === 'Your position is not drawn') {
@@ -183,7 +188,7 @@ function NotesRow({
     }
     // A desktop has the card in view beside the chart.
     if (mood.has(w.text) && layout === 'tablet') {
-      return { text: 'Show the context card', run: () => showContextCard('tablet') }
+      return { text: 'Show Market mood', run: showContextCard }
     }
     return undefined
   }
@@ -209,7 +214,7 @@ function NotesRow({
 function CountFacts({ facts }: { facts: Facts }) {
   const { store, decimals } = useChart()
   const close = useStore(store, (s) => s.latest?.bar.close ?? null)
-  const { chosen, reached, passed, countName } = facts
+  const { chosen, reached, passed, countName, nextMove } = facts
   if (!chosen) return null
   const invalid = invalidLevel(chosen, close, decimals, passed)
   const target = nextTarget(chosen, reached, close, decimals)
@@ -226,6 +231,11 @@ function CountFacts({ facts }: { facts: Facts }) {
           {capitalize(formatWaveRefs(chosen.position, chosen.degree))}
         </span>
       </p>
+      {nextMove && (
+        <p className="text-xs">
+          Next move {DIRECTION_ARROW[nextMove]} {nextMove}
+        </p>
+      )}
       <p className="flex items-center gap-1 text-xs">
         <Hint term="invalid" name={invalid.name}>
           {invalid.name}
@@ -285,7 +295,12 @@ export function DesktopRows(props: DesktopRowsProps) {
     ),
     counts: (
       <div className="flex min-h-11 items-center px-3 py-1">
-        <ScenarioPicker state={scenarios} off={!showScenarios} />
+        <ScenarioPicker
+          state={scenarios}
+          off={!showScenarios}
+          replay={!facts.live}
+          notAnalysed={facts.notAnalysed}
+        />
       </div>
     ),
     facts: (
@@ -312,14 +327,7 @@ export function DesktopRows(props: DesktopRowsProps) {
       {!grid && (
         <Reading
           unit={unit}
-          invalid={
-            chosen && chosen.invalidation.price > 0
-              ? {
-                  name: invalidLabel(invalidationSide(chosen)),
-                  price: chosen.invalidation.price,
-                }
-              : null
-          }
+          invalid={chosen && chosen.invalidation.price > 0 ? chosen.invalidation.price : null}
         />
       )}
     </>

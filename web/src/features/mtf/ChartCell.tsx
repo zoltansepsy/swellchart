@@ -4,7 +4,6 @@ import { createPortal } from 'react-dom'
 import { ChartView } from '@/features/chart/ChartView'
 import { olderState } from '@/features/chart/bar/older'
 import { CellReading } from '@/features/chart/bar/Reading'
-import { baseSymbol } from '@/features/gaps/chart/markets'
 import type { CandlesState } from '@/features/chart/useCandles'
 import { CellHead } from '@/features/mtf/CellHead'
 import { CellSummaryLine } from '@/features/mtf/CellSummaryLine'
@@ -87,6 +86,7 @@ export function ChartCellView({
           reading={setHead}
           older={olderState(candles).older}
           onRetryOlder={olderState(candles).retry}
+          stream={live.status}
         />
       )}
       <div className="relative min-h-0 flex-1">
@@ -103,13 +103,7 @@ export function ChartCellView({
             <>
               {rows?.(state)}
               {extra?.(state)}
-              {head &&
-                createPortal(
-                  <CellReading
-                    unit={instrument.venue === 'cme' ? 'contracts' : baseSymbol(instrument.symbol)}
-                  />,
-                  head,
-                )}
+              {head && createPortal(<CellReading />, head)}
               {counts && (
                 <ScenarioLayer
                   shown={counts.shown}

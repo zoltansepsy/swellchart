@@ -24,6 +24,7 @@ import {
   useInstruments,
 } from '@/features/instruments/instruments'
 import { useAccountOutage } from '@/features/live/useAccountOutage'
+import { otherSide } from '@/features/mtf/conflicts'
 import { useAnalysisSummary, usableAt } from '@/features/mtf/summary'
 import { usePlanList } from '@/features/plans/api'
 import { lastStreamedAt } from '@/features/prices/lastStreamed'
@@ -36,6 +37,8 @@ import { invalidationSide } from '@/features/scenarios/chart/drawing'
 import { useWaveSupport } from '@/features/scenarios/waveSupport'
 import { useTrendFilter } from '@/features/trend/api'
 import { isFlat, limitText, utcDay } from '@/features/trend/text'
+import type { Conflict } from '@/lib/analysis'
+import type { Direction } from '@/lib/contract'
 import { formatClock, formatPrice } from '@/lib/format'
 import type { Instrument } from '@/lib/market'
 import { useUi } from '@/stores/ui'
@@ -48,6 +51,9 @@ export interface ReplayCounts {
   analysed: boolean
   /** "Counts as of 24 Dec 12:00", when they are older than the replay time. */
   note: string | null
+  /** What the counts of that time expect next, and with which candle lengths they disagree. */
+  nextMove?: Direction | null
+  conflicts?: readonly Conflict[]
 }
 
 export interface ChartFactsProps {
@@ -64,14 +70,11 @@ export interface ChartFactsProps {
   loading?: boolean
 }
 
-export function useChartFacts({
-  instrument,
-  scenarios,
-  stream,
-  replay = null,
-  replayCounts,
-  loading,
-}: ChartFactsProps) {
+export function useChartFacts(
+  { instrument, scenarios, stream, replay = null, replayCounts, loading }: ChartFactsProps,
+  /** `risk`: also ask what each position can lose (only the phone says it). */
+  { risk: wantRisk = false } = {},
+) {
   const { store, timeframe, decimals } = useChart()
   const panes = useUi((s) => s.panes)
   const showScenarios = useUi((s) => s.showScenarios)
@@ -113,7 +116,10 @@ export function useChartFacts({
     : []
   const outage = useAccountOutage()
   // What each position can lose is the server's figure, the one the plans show.
-  const plans = usePlanList({ limit: 1 }, { enabled: here.length > 0, refetchInterval: 60_000 })
+  const plans = usePlanList(
+    { limit: 1 },
+    { enabled: wantRisk && here.length > 0, refetchInterval: 60_000 },
+  )
   const risk = (p: ChartPosition): Risk => {
     if (!plans.data) return plans.isError ? 'failed' : 'loading'
     return plans.data.portfolio.positions?.find(
@@ -140,12 +146,15 @@ export function useChartFacts({
   )
   // Nothing of today stands in a replay, not even from a cache.
   const summary = live ? found : null
-  const conflicts =
-    showScenarios && summary
-      ? summary.conflicts.filter(
+  // A replay's counts bring their own; the live screen reads them from the summary.
+  const conflicts = !showScenarios
+    ? []
+    : live
+      ? (summary?.conflicts.filter(
           (c) => c.higher_timeframe === timeframe || c.lower_timeframe === timeframe,
-        )
-      : []
+        ) ?? [])
+      : (replayCounts?.conflicts ?? [])
+  const nextMove = showScenarios && replay ? (replayCounts?.nextMove ?? null) : null
   const context = useContextWords(instrument)
   const releases = useReleaseNow()
   const next = live && releases.data ? nextPerEvent(releases.data, releases.now)[0] : undefined
@@ -166,7 +175,14 @@ export function useChartFacts({
             level: formatPrice(chosen.invalidation.price, decimals),
           }
         : null,
-    conflicts,
+    conflicts: live ? conflicts : [],
+    replayDisagrees:
+      !live && conflicts.length > 0
+        ? {
+            with: [...new Set(conflicts.map((c) => otherSide(c, timeframe)))],
+            detail: conflicts.map((c) => c.summary).join(' '),
+          }
+        : null,
     market: live ? context.words : [],
     calendar: live ? context.calendar : null,
     trend: state
@@ -247,6 +263,7 @@ export function useChartFacts({
     passed,
     summary,
     conflicts,
+    nextMove,
     context,
     releases,
     next,
