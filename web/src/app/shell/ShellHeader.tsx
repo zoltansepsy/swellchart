@@ -1,4 +1,12 @@
-import { Bot, ChevronDown, PanelBottom, PanelRight, Search, Settings } from 'lucide-react'
+import {
+  Bot,
+  ChevronDown,
+  CircleHelp,
+  PanelBottom,
+  PanelRight,
+  Search,
+  Settings,
+} from 'lucide-react'
 import { NavLink, useLocation } from 'react-router'
 
 import type { LayoutMode } from '@/app/layout'
@@ -6,6 +14,7 @@ import { HeaderNav } from '@/app/shell/ScreenNav'
 import { TimeframePicker } from '@/app/shell/TimeframePicker'
 import { IconButton } from '@/components/IconButton'
 import { Button } from '@/components/ui/button'
+import { showHelp } from '@/features/help/helpStore'
 import { instrumentName, shortName, useInstruments } from '@/features/instruments/instruments'
 import { ConnectionStatus } from '@/features/live/ConnectionStatus'
 import { NotificationTray } from '@/features/live/NotificationTray'
@@ -46,6 +55,7 @@ function MarketButton({
     <Button
       variant="ghost"
       size="sm"
+      data-market-button
       className={cn('min-w-0 shrink', className)}
       aria-pressed={pressed}
       // In two parts for the eye; read as one line.
@@ -88,6 +98,14 @@ function SettingsLink() {
       <NavLink to="/settings">
         <Settings />
       </NavLink>
+    </IconButton>
+  )
+}
+
+function HelpButton() {
+  return (
+    <IconButton label="Help" shortcut="?" aria-keyshortcuts="?" onClick={() => showHelp()}>
+      <CircleHelp />
     </IconButton>
   )
 }
@@ -159,6 +177,7 @@ export function ShellHeader({ mode }: { mode: LayoutMode }) {
             </IconButton>
             {copilot}
             <SettingsLink />
+            <HelpButton />
           </div>
         </>
       )}
@@ -188,6 +207,7 @@ export function ShellHeader({ mode }: { mode: LayoutMode }) {
               <PanelRight />
             </IconButton>
             {copilot}
+            <HelpButton />
           </div>
         </>
       )}

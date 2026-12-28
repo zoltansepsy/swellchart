@@ -25,6 +25,7 @@ import { seedError } from '@/test/seed'
 import { analysisDefaults } from '@/test/settingsFixtures'
 import { useUi } from '@/stores/ui'
 import { normalizeStatsQuery } from '@/features/gaps/api'
+import { useEffect } from 'react'
 
 beforeEach(resetStores)
 afterEach(() => {
@@ -220,6 +221,44 @@ describe('GapStatsTab', () => {
 })
 
 describe('the stats deep link and footer', () => {
+  it('keeps a choice when the help panel opens and closes', async () => {
+    let go: ReturnType<typeof useNavigate>
+    function Go() {
+      const navigate = useNavigate()
+      useEffect(() => {
+        go = navigate
+      })
+      return null
+    }
+    const url = '/gaps?tab=stats&split=direction'
+    render(
+      <Providers
+        path={url}
+        screens={[
+          {
+            path: 'gaps',
+            element: (
+              <>
+                <GapStatsTab />
+                <Go />
+              </>
+            ),
+          },
+        ]}
+        seed={(c) => seedGapQueries(c)}
+      >
+        <Outlet />
+      </Providers>,
+    )
+    const none = await screen.findByRole('radio', { name: 'None' })
+    await userEvent.click(none)
+    // What the panel does on a phone: an entry of its own, and back off it.
+    await act(() => go(url, { state: { help: true } }))
+    expect(none).toHaveAttribute('aria-checked', 'true')
+    await act(() => go(-1))
+    expect(none).toHaveAttribute('aria-checked', 'true')
+  })
+
   it('applies a link that arrives while the tab is open', async () => {
     const es = statsQuery(
       'ES@cme-continuous',

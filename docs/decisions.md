@@ -14,6 +14,22 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **The title is text, the link stands beside it** ("Open", "Open on X"), with a touch area of 40 px on a phone.
 - **Tree News is "Fast news"** where the app speaks of the source, and "Fast news (Tree News)" in the source filter.
 
+## 2026-12-28 · A help panel (#132)
+
+- **"On this screen" comes from the `used` field of each term**, checked against the screens: a few words a
+  newcomer meets first, with their hint, and the rest one press away. A chart shows far too many words for one list.
+- **Back closes the panel on a phone** by giving the open panel its own history entry. The other sheets have none,
+  so back still leaves the screen there.
+- **"Show me" goes to the screen, not to the spot.** It says when a word may not be there (no plan, no open gap),
+  without asking the server whether it is.
+- **The panel is 384 px wide on a desktop,** not the 400 of the picture: the width the app's sheets already have.
+- **"Start the tour again" and "Show all hints again"** come with the tour (pull request 11).
+- **Texts corrected:** a count's invalid level may end it on a touch or only on a close (an admin's setting and the
+  pattern decide), and the position on the chart has one switch for all its levels.
+- **After the review:** a closed panel steps back off its history entry instead of rewriting it, which would
+  leave the same screen twice and one press of back doing nothing; "forward" onto it therefore does nothing.
+  "Show me" first steps back, then opens its screen. The gap statistics keep their choices on back and forward.
+
 ## 2026-12-28 · What the news list and the chart get from the server (#140)
 
 - **The old request answers as before.** Tree News items come only with `source=tree` or the new `all_sources=true`,
