@@ -149,8 +149,21 @@ function unitOf(spec: Pick<FieldSpec, 'kind' | 'unit'>): string {
   return isPercent(spec.kind) ? '%' : (spec.unit ?? '')
 }
 
+/** Units that are words, in the singular for one: "At least 1 count". */
+const ONE: Record<string, string> = {
+  counts: 'count',
+  points: 'point',
+  candles: 'candle',
+  messages: 'message',
+  deviations: 'deviation',
+}
+
 const withUnit = (n: number, unit: string) =>
-  unit === '' ? String(n) : unit === '%' || unit === '×' ? `${n}${unit}` : `${n} ${unit}`
+  unit === ''
+    ? String(n)
+    : unit === '%' || unit === '×'
+      ? `${n}${unit}`
+      : `${n} ${(n === 1 && ONE[unit]) || unit}`
 
 export type Bound = 'gt' | 'ge' | 'lt' | 'le'
 
@@ -301,7 +314,7 @@ function parseTextList(
   if (list.length < (spec.minItems ?? 0)) return fail('Enter at least one value')
   if (spec.instrumentKeys && ctx.instrumentKeys) {
     const unknown = list.filter((key) => !ctx.instrumentKeys!.includes(key))
-    if (unknown.length > 0) return fail(`Unknown instrument: ${unknown.join(', ')}`)
+    if (unknown.length > 0) return fail(`Unknown market: ${unknown.join(', ')}`)
   }
   return ok(list)
 }
@@ -366,9 +379,9 @@ export function parse(spec: FieldSpec, raw: unknown, ctx: ParseContext): Parsed 
     }
     case 'instrument': {
       const value = String(raw ?? '')
-      if (value === '') return fail('Choose an instrument')
+      if (value === '') return fail('Choose a market')
       if (ctx.instrumentKeys && !ctx.instrumentKeys.includes(value))
-        return fail(`Unknown instrument: ${value}`)
+        return fail(`Unknown market: ${value}`)
       return ok(value)
     }
     case 'text': {

@@ -34,6 +34,7 @@ from swellchart.alerts.model import (
     HELD_GRACE,
     MAX_ALERT_AGE,
     MAX_ATTEMPTS,
+    MOVE_MAX_AGE,
     NEWS_MAX_AGE,
     PAUSE_MAX_AGE,
     RETRY_DELAYS,
@@ -50,6 +51,7 @@ from swellchart.alerts.model import (
     NotLinked,
     Rearm,
     Recipient,
+    SentMove,
     StoredAlert,
 )
 from swellchart.alerts.quiet import quiet_until
@@ -134,8 +136,21 @@ class AlertStore(Protocol):
         after `since`."""
         ...
 
+    def news_told(self, user_id: UUID, since: datetime) -> list[dict[str, str]]:
+        """What was stored with the member's news alerts made after `since`, of those sent or
+        still to be sent."""
+        ...
+
     def commit_news_alerts(self, drafts: Sequence[AlertDraft], now: datetime) -> int:
         """Queues the news alerts, in one transaction; one stored before is not stored again."""
+        ...
+
+    def move_alerts(self, user_id: UUID, since: datetime) -> list[SentMove]:
+        """The member's messages about sudden moves made from `since` on."""
+        ...
+
+    def commit_move_alerts(self, drafts: Sequence[AlertDraft], now: datetime) -> int:
+        """Queues the messages about sudden moves; one per member and move."""
         ...
 
     # The signed-in user (API) -----------------------------------------------------------------
@@ -529,8 +544,10 @@ class PostgresAlertStore:
                 "update alert set status = 'expired', reason = 'too_old' "
                 "where status = 'pending' "
                 "and (greatest(created_at + %s, coalesce(held_until + %s, created_at)) < %s "
-                "or (type = 'news' and created_at < %s))",
-                [MAX_ALERT_AGE, HELD_GRACE, now, now - NEWS_MAX_AGE],
+                "or (type = 'news' and created_at < %s) "
+                # By the age of the move, not of the message.
+                "or (type = 'price_move' and (payload ->> 'ended_at')::timestamptz <= %s))",
+                [MAX_ALERT_AGE, HELD_GRACE, now, now - NEWS_MAX_AGE, now - MOVE_MAX_AGE],
             )
             # A feed alert the feed has moved on from must not be the last word.
             conn.execute(
@@ -693,7 +710,27 @@ class PostgresAlertStore:
             ).fetchone()
         return {key for (key,) in stored}, int(row[0]) if row else 0
 
+    def news_told(self, user_id: UUID, since: datetime) -> list[dict[str, str]]:
+        rows = self._rows(
+            "select payload from alert where user_id = %s and type = 'news' "
+            "and created_at > %s and status in ('pending', 'sending', 'sent')",
+            [user_id, since],
+        )
+        return [r[0] or {} for r in rows]
+
     def commit_news_alerts(self, drafts: Sequence[AlertDraft], now: datetime) -> int:
+        with exact_connection(self._pool()) as conn, conn.transaction():
+            return _insert_drafts(conn, drafts, now).alerts
+
+    def move_alerts(self, user_id: UUID, since: datetime) -> list[SentMove]:
+        rows = self._rows(
+            "select dedupe_key, created_at, (payload ->> 'size')::float8, status from alert "
+            "where user_id = %s and type = 'price_move' and created_at >= %s",
+            [user_id, since],
+        )
+        return [SentMove(r[0], r[1], r[2], AlertStatus(r[3])) for r in rows]
+
+    def commit_move_alerts(self, drafts: Sequence[AlertDraft], now: datetime) -> int:
         with exact_connection(self._pool()) as conn, conn.transaction():
             return _insert_drafts(conn, drafts, now).alerts
 

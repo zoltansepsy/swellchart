@@ -65,9 +65,9 @@ export function TimeZonePicker({
           disabled={disabled}
           aria-invalid={invalid || undefined}
           aria-describedby={describedBy}
-          className="h-10 w-full justify-between font-normal md:h-8"
+          className="h-auto min-h-10 w-full justify-between text-left font-normal whitespace-normal md:min-h-8"
         >
-          <span className="truncate">
+          <span className="min-w-0 py-1 break-words">
             {zone} <span className="text-muted-foreground">· {zoneOffset(zone)}</span>
           </span>
           <ChevronsUpDown className="opacity-50" aria-hidden />

@@ -387,7 +387,7 @@ The worker reads them weekly. Only when a site refuses it, or the app says the c
 ## Tree News
 
 Pushed headlines and posts (#140), an eighth news source: context, never a signal. Members see none of it until the news
-list offers it.
+list offers it, but for the headlines beside a sudden move and, for a member who switched them on, in messages.
 
 - **Before switching on:** the owner has seen the account list (`backend/src/swellchart/news/tree/accounts.py`).
   `swellchart-data news tree-check --minutes 10` says what arrives: field names, counts, accounts, delays and pings, never
@@ -407,8 +407,12 @@ list offers it.
 - **Kept:** what is shown stays. Held back items are deleted by the `tree_prune` job after 30 days, except those
   beside a price move (`price_move_headline`), which stay.
 - **Delete everything of Tree:** switch off first, then `swellchart-data news tree-forget --yes`. It deletes every `tree`
-  headline and the connection's state, for good. Do this before going back to a release older than the one that added
-  the source.
+  headline and the connection's state, for good, and blanks their text in stored alerts and alert events (messages
+  already in Telegram chats stay). Do this before going back to a release older than the one that added the source.
+- **Before going back to a release without the messages about sudden moves,** remove what it cannot read, in the SQL
+  editor: `delete from alert where type = 'price_move';` (a waiting one would stop all delivery) and
+  `update user_settings set data = data #- '{alerts,price_move}' #- '{alerts,news_tree}';` (a member who saved one of
+  them would get default alert settings).
 - **A deployment or restart** closes the connection and stores what waits before the worker stops. What Tree sends
   while no worker is connected is not received.
 - **After a break,** a restart included, the worker asks Tree's list of recent items once and keeps what lies in the

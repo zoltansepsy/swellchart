@@ -499,6 +499,7 @@ class PostgresNewsStore:
         self._repeats.clear()
         with exact_connection(self._pool()) as conn, conn.transaction():
             conn.execute("select pg_advisory_xact_lock(%s, 0)", [_LOCK])
+            _blank_tree_alerts(conn)  # first: it reads the rows that go
             count = conn.execute("delete from news_headline where source = 'tree'").rowcount
             conn.execute("delete from news_source where source = 'tree'")
         return count
@@ -677,6 +678,42 @@ class PostgresNewsStore:
             if len(batch) < _BATCH:
                 return changes
             after = batch[-1].id
+
+
+# A news alert of a Tree item is known by the item's number; a message about a move by the items
+# linked to the move, shown in it or not.
+_TREE_NEWS = (
+    "type = 'news' and dedupe_key in "
+    "(select 'news:' || id from news_headline where source = 'tree')"
+)
+_TREE_MOVES = (
+    "type = 'price_move' and dedupe_key in "
+    "(select 'price_move:' || l.move_id from price_move_headline l "
+    "join news_headline h on h.id = l.headline_id where h.source = 'tree')"
+)
+REMOVED = "A Tree News headline, removed"
+
+
+def _blank_tree_alerts(conn: Connection[Any]) -> None:
+    """Takes Tree News text out of the alerts already made and out of their events. What Telegram
+    delivered stays in the chats."""
+    news = conn.execute(
+        "update alert set summary = %(removed)s, message = %(removed)s, "
+        "payload = payload - 'title' - 'link', "
+        "status = case when status = 'pending' then 'expired' else status end, "
+        "reason = case when status = 'pending' then 'outdated' else reason end "
+        f"where {_TREE_NEWS} returning id",
+        {"removed": REMOVED},
+    ).fetchall()
+    # The summary of such a message is its own first sentence, which quotes nothing.
+    conn.execute(f"update alert set message = summary where {_TREE_MOVES}")
+    # An event of one sent alert quotes its summary; one of several only counts them.
+    conn.execute(
+        "update event set payload = jsonb_set(payload, '{summary}', to_jsonb(%s::text)) "
+        "where type = 'alert' and payload ->> 'kind' = 'sent' and payload ->> 'count' = '1' "
+        "and (payload -> 'alert_ids' ->> 0)::bigint = any(%s::bigint[])",
+        [f"Sent to Telegram: {REMOVED}", [r[0] for r in news]],
+    )
 
 
 def _dropped(source: NewsSource) -> None:

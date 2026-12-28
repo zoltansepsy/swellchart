@@ -29,6 +29,14 @@ export const Risk = meta.story({ render: () => <SettingsHarness path="/settings/
 export const Filters = meta.story({ render: () => <SettingsHarness path="/settings/filters" /> })
 export const Fees = meta.story({ render: () => <SettingsHarness path="/settings/fees" /> })
 export const Alerts = meta.story({ render: () => <SettingsHarness path="/settings/alerts" /> })
+export const AlertsFollowNone = meta.story({
+  render: () => (
+    <SettingsHarness
+      path="/settings/alerts"
+      seed={(c) => c.setQueryData(queryKeys.watchlist, { instruments: [] })}
+    />
+  ),
+})
 export const Display = meta.story({ render: () => <SettingsHarness path="/settings/display" /> })
 export const FollowedInstruments = meta.story({
   render: () => <SettingsHarness path="/settings/instruments" />,

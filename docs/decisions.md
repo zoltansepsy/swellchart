@@ -3,6 +3,46 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-28 · Settings, Bybit account, copilot and notifications in plain words (#132)
+
+- **"Followed markets" and "Watched markets"**, not "instruments": the word is not for beginners. URLs and
+  code keep it.
+- **Following no market is said where it is noticed** (notification tray, also above its events, and the top of
+  the alert settings).
+  The words are narrower than "no alerts": releases, news, road maps, sudden moves and the Bybit account still alert.
+- **Values, defaults and limits are unchanged.** Only words and unit labels changed ("R" is now "to 1",
+  "bars" is "candles"). Weights and other plain numbers of the analysis settings have no unit; their help
+  says what scale they are on.
+- **A cited gap or count is looked up when its chip appears**, to give it a name: once per cited item, and not
+  again at count or gap events. The chip keeps the number the answer uses, so two items never read the same. A count
+  also says its place in the ranking when the name was read ("now ranked 4"), or that it has ended.
+- **`swings.atr_multiples` and `swings.percent_levels` are no longer on the analysis screen:** nothing reads them.
+  Their values, defaults and the model stay, and saving the screen does not send or change them.
+- **The tray names the market as "BTCUSDT · Bybit perp"**, not by the short name: spot, perpetual and CME must be
+  told apart, and Bitcoin, ether and the S&P 500 all have CME gaps.
+- **The bell keeps its number.** Its name is the button's tooltip and accessible name; the text check
+  cannot see that, so those entries stay in `web/visual/text-known.json`.
+
+## 2026-12-27 · Messages about sudden moves (#140)
+
+- **Off until a member switches it on,** and it does not ask that they follow a market: the move is Bitcoin's.
+- **Few, because moves come in bunches:** one an hour, since the moves of a wild hour are one story, with one more for a
+  move at least twice as large as the last one told; five a UTC day, the fifth saying so. Fixed, not settings, until
+  somebody needs another number.
+- **Late is worse than nothing:** nothing in quiet hours or for a move 10 minutes old. A move held back by the hourly
+  limit can still go out within those 10 minutes.
+- **Only what left or waits counts** towards the limits: a message that failed or was dropped does not use one up.
+- **The member's own time zone,** like every other message.
+- **Tree News in the topic alerts is a switch of its own** (`news_tree`), off: posts are fast and anyone may be wrong.
+  The same words choose the topics and the same hourly limit holds. A post is named as somebody's: `Post by @handle`.
+- **Nothing in a headline becomes tappable,** in the move and the news messages alike: no address, @name, hashtag,
+  cashtag or bot command (`/stop` in a headline would unlink whoever tapped it).
+- **One article, one alert,** also when it arrives from its own site and from Tree News: the same title or link is not
+  told twice in 24 hours.
+- **A move's message opens the chart** until there is a list of moves. The `news_tree` switch waits for a news list
+  that knows Tree News.
+- **`news tree-forget` also blanks what alerts hold of Tree News;** messages in Telegram chats stay.
+
 ## 2026-12-27 · The total market cap screen, and faults of its source (#142)
 
 - **Faulty samples are left out when read, not deleted.** The source has faults lasting longer than the

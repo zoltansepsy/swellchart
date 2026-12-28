@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { AlertTriangle } from 'lucide-react'
 
+import { useIsPhone } from '@/app/layout'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import type { SettingsChange } from '@/lib/settings'
 import { FieldRow } from './FieldRow'
@@ -36,6 +37,7 @@ export function SettingsForm({
   before,
 }: SettingsFormProps) {
   const fields = pageFields(pages)
+  const phone = useIsPhone()
   const form = useSettingsForm({ fields, values, defaults, context, initial })
   const [tab, setTab] = useState(pages[0]!.id)
   const { focusPath, clearFocus } = form
@@ -142,10 +144,16 @@ export function SettingsForm({
       {pages.length === 1 ? (
         body(pages[0]!)
       ) : (
-        <Tabs value={tab} onValueChange={setTab}>
-          <TabsList className="w-full overflow-x-auto">
+        // A phone has no room for a row of tabs: there the sections are a list.
+        <Tabs
+          value={tab}
+          onValueChange={setTab}
+          orientation={phone ? 'vertical' : 'horizontal'}
+          className={phone ? 'flex-col' : undefined}
+        >
+          <TabsList aria-label="Parts of these settings" className="w-full">
             {pages.map((page) => (
-              <TabsTrigger key={page.id} value={page.id}>
+              <TabsTrigger key={page.id} value={page.id} className={phone ? 'min-h-10' : undefined}>
                 {page.label}
                 {pageHasErrors(page) && (
                   <span className="size-1.5 rounded-full bg-destructive">

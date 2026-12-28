@@ -27,6 +27,7 @@ export type AlertType =
   | 'trend_filter'
   | 'release_heads_up'
   | 'news'
+  | 'price_move'
 
 export type AlertStatus = 'pending' | 'sending' | 'sent' | 'suppressed' | 'failed' | 'expired'
 

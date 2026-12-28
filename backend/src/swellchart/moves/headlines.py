@@ -65,7 +65,7 @@ class Told:
         return [h.first.id for h in (self.headline, *self.others)]
 
 
-def _title(title: str) -> tuple[str, ...]:
+def title_words(title: str) -> tuple[str, ...]:
     """What has to be equal for two titles to be one: the words and numbers in their order,
     without case, punctuation, links and lead words."""
     words = _WORD.findall(_LINK.sub(" ", title).casefold())
@@ -78,7 +78,7 @@ def distinct(headlines: Iterable[Headline], detected_at: datetime) -> list[Told]
     """One for each title, the newest first."""
     stories: dict[tuple[str, ...], list[Headline]] = {}
     for headline in sorted(headlines, key=lambda h: (h.first.listed_at, h.first.id)):
-        stories.setdefault(_title(as_of(headline, detected_at).title), []).append(headline)
+        stories.setdefault(title_words(as_of(headline, detected_at).title), []).append(headline)
     return [
         Told(first, as_of(first, detected_at), tuple(others))
         for first, *others in reversed(stories.values())

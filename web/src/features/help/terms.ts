@@ -107,6 +107,8 @@ export const TERMS = {
   'portfolio-guard': { label: 'Portfolio guard', unit: 'USD, %' },
   'against-trend': { label: 'Against the larger trend' },
   expires: { label: 'Expires', unit: 'candles, time' },
+  'mark-price': { label: 'Mark price', unit: 'price' },
+  unrealised: { label: 'Unrealised result', unit: 'coin' },
   'your-size': { label: 'Your size', unit: 'BTC' },
   'your-entry': { label: 'Your entry', unit: 'price' },
   'your-stop': { label: 'Your stop', unit: 'price' },

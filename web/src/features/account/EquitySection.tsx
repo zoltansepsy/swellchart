@@ -49,7 +49,12 @@ export function EquitySection({
           <p className="text-sm text-muted-foreground">Not read yet.</p>
         ) : (
           <>
-            <p className="price text-xl font-semibold">{formatUsd(c.equity.usd)}</p>
+            <dl>
+              <dt className="text-xs text-muted-foreground">
+                What your Unified Trading Account is worth, open results included
+              </dt>
+              <dd className="price text-xl font-semibold">{formatUsd(c.equity.usd)}</dd>
+            </dl>
             <p className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
               <Age iso={c.equity.read_at} now={now} stale={old} />
               <span>
@@ -65,6 +70,7 @@ export function EquitySection({
                     <div className="flex justify-between gap-3">
                       <span className="font-medium">{coin.coin}</span>
                       <span className="price">
+                        <span className="font-sans text-xs text-muted-foreground">Worth </span>
                         {coin.usd_value === null ? '—' : formatUsd(coin.usd_value)}
                       </span>
                     </div>
@@ -88,6 +94,10 @@ export function EquitySection({
           <>
             <p className="price text-sm">
               Maker {formatRate(c.fees.maker)} · Taker {formatRate(c.fees.taker)}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              The share Bybit takes of each trade, read for BTCUSDT. Maker: your order waited.
+              Taker: it filled at once. A minus means Bybit pays you.
             </p>
             <Age iso={c.fees.read_at} now={now} stale={old} className="self-start" />
           </>

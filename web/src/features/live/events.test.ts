@@ -6,6 +6,7 @@ import {
   EVENT_TYPES,
   eventHref,
   inTray,
+  nextStep,
   isEventRow,
   parseHealth,
   type EventRow,
@@ -133,16 +134,16 @@ describe('describeEvent', () => {
   it('prefers the payload summary', () => {
     expect(describeEvent(events[0]!)).toEqual({
       title: 'Wave count update',
-      detail: '1d: the leading count is now an impulse up in wave (3)',
+      detail: 'BTCUSDT@binance-spot, 1 day wave counts: 3 new, 10 re-ranked, 2 dropped',
     })
   })
   it('titles health events and names the instrument', () => {
     expect(describeEvent(events[3]!, nameFor)).toEqual({
-      title: 'Feed stale',
+      title: 'Prices are not arriving',
       detail: 'BTC · CME continuous',
     })
     const live = row({ payload: { kind: 'feed', instrument: 'ES@x-spot', status: 'live' } })
-    expect(describeEvent(live).title).toBe('Feed live again')
+    expect(describeEvent(live).title).toBe('Prices arrive again')
   })
   it('falls back to a known instrument, else nothing', () => {
     const known = row({ type: 'alert', payload: { instrument: 'BTC@cme-continuous' } })
@@ -166,8 +167,27 @@ describe('describeEvent for plans', () => {
     }
     expect(describeEvent(row)).toEqual({
       title: 'Trade plan',
-      detail: 'Short plan armed: entry reached on 4h',
+      detail: 'x: Short plan armed: entry reached on 4h',
     })
+  })
+})
+
+describe('wave count events', () => {
+  it('name the market, say wave count and what to do', () => {
+    const event = row({
+      type: 'scenario',
+      payload: {
+        instrument: 'BTCUSDT@binance-spot',
+        tf: '1d',
+        summary: 'BTCUSDT@binance-spot 1d: count invalidated (wave 4 overlaps wave 1)',
+      },
+    })
+    expect(describeEvent(event, () => 'BTCUSDT').detail).toBe(
+      'BTCUSDT, 1 day: wave count invalid (wave 4 overlaps wave 1)',
+    )
+    // Only a row that leads somewhere says to press it.
+    expect(nextStep({ ...event, ref_id: 'count-1' })).toBe('Press to see the count.')
+    expect(nextStep({ ...event, ref_id: null })).toBeNull()
   })
 })
 
@@ -217,5 +237,55 @@ describe('backtest events in the tray', () => {
     expect(describeEvent(done)).toEqual({ title: 'Backtest', detail: 'Backtest #7 finished' })
     expect(eventHref(done)).toBe('/backtests/7')
     expect(eventHref(row({ type: 'gap' }))).toBeNull()
+  })
+})
+
+describe('which market, and what next', () => {
+  const nameFor = (key: string) =>
+    ({
+      'BTCUSDT@binance-spot': 'BTCUSDT · Binance spot',
+      'BTCUSDT@bybit-perp': 'BTCUSDT · Bybit perp',
+    })[key] ?? key
+
+  it.each([
+    ['BTCUSDT@binance-spot', 'BTCUSDT · Binance spot'],
+    ['BTCUSDT@bybit-perp', 'BTCUSDT · Bybit perp'],
+  ])('tells %s apart in feed, plan, gap and count events', (key, name) => {
+    const feed = row({ ref_id: key, payload: { kind: 'feed', instrument: key, status: 'stale' } })
+    expect(describeEvent(feed, nameFor).detail).toBe(name)
+    const plan = row({
+      type: 'plan',
+      payload: { instrument: key, kind: 'armed', side: 'long', timeframe: '4h' },
+    })
+    expect(describeEvent(plan, nameFor).detail).toBe(
+      `${name}: Long plan armed: entry reached on 4h`,
+    )
+    const gap = row({
+      type: 'gap',
+      payload: { instrument: key, summary: 'CME gap 96,150 is 62% filled' },
+    })
+    expect(describeEvent(gap, nameFor).detail).toBe(`${name}: CME gap 96,150 is 62% filled`)
+    const count = row({
+      type: 'scenario',
+      payload: { instrument: key, tf: '4h', summary: `${key} 4h: target zone reached` },
+    })
+    expect(describeEvent(count, nameFor).detail).toBe(`${name}, 4h: target zone reached`)
+  })
+
+  it.each([
+    ['gap', '3', { action: 'partial' }, 'Press to see the gap.'],
+    ['gap', '3', { action: 'removed' }, null],
+    ['gap', null, {}, null],
+    ['plan', '101', {}, 'Press to check the plan.'],
+    [
+      'health',
+      null,
+      { kind: 'feed', instrument: 'x', status: 'stale' },
+      'Check the price at your exchange before you act.',
+    ],
+    ['health', null, { kind: 'feed', instrument: 'x', status: 'live' }, null],
+    ['trend_filter', null, {}, null],
+  ] as const)('says what next for a %s event (%s, %j)', (type, ref_id, payload, next) => {
+    expect(nextStep(row({ type, ref_id, payload }))).toBe(next)
   })
 })

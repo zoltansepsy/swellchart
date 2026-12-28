@@ -127,7 +127,7 @@ describe('the watch list row', () => {
         <WatchList />
       </Providers>,
     )
-    expect(screen.getByRole('link', { name: /Total crypto market cap/ })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /Total market cap, all crypto/ })).toHaveAttribute(
       'aria-current',
       'page',
     )

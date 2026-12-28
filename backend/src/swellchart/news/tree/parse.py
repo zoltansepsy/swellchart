@@ -195,7 +195,7 @@ def _checked_link(link: str, host: str) -> str | None:
     safe = next(
         (safe for h in listed if on_host(host, (h,)) and (safe := safe_link(link, h))), None
     )
-    return None if safe is None else _without_tracking(safe)
+    return None if safe is None else without_tracking(safe)
 
 
 def _article_link(link: str, host: str) -> str | None:
@@ -203,7 +203,7 @@ def _article_link(link: str, host: str) -> str | None:
     if not link.startswith("https://") or not _DOMAIN.fullmatch(host) or on_host(host, _X_DOMAINS):
         return None
     safe = safe_link(link, host)
-    return None if safe is None else _without_tracking(safe)
+    return None if safe is None else without_tracking(safe)
 
 
 def _preview_link(link: str) -> str | None:
@@ -225,7 +225,7 @@ def _origin(message: dict[str, Any]) -> str | None:
     return re.sub(r"[^A-Za-z0-9]+", "_", _text(message, "sourceName")).strip("_")[:50] or None
 
 
-def _without_tracking(link: str) -> str:
+def without_tracking(link: str) -> str:
     parts = urlsplit(link)
     kept = [p for p in parts.query.split("&") if p and not _TRACKING.match(p.split("=", 1)[0])]
     return urlunsplit(parts._replace(query="&".join(kept)))

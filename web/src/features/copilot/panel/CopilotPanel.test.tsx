@@ -189,16 +189,16 @@ describe('a conversation', () => {
     await userEvent.click(
       within(screen.getByRole('complementary')).getAllByRole('button', { name: 'New chat' })[1]!,
     )
-    expect(screen.getByText('Ask about the analysis')).toBeInTheDocument()
+    expect(screen.getByText('Ask about what you see')).toBeInTheDocument()
   })
 
   it('offers questions that only fill the field', async () => {
     const calls = fakeApi({})
     await renderCopilot()
     await userEvent.click(
-      screen.getByRole('button', { name: 'Why is the top 1d count ranked first?' }),
+      screen.getByRole('button', { name: 'Explain the main count to a beginner.' }),
     )
-    expect(field()).toHaveValue('Why is the top 1d count ranked first?')
+    expect(field()).toHaveValue('Explain the main count to a beginner.')
     expect(field()).toHaveFocus()
     expect(calls).toHaveLength(0)
   })
@@ -246,7 +246,8 @@ describe('asking again', () => {
     await renderCopilot({ chat: '17', seed: { messages: [fixtureMessage(), incompleteReply] } })
     await userEvent.click(screen.getByRole('button', { name: 'Ask again' }))
     expect(field()).toHaveValue('Typed')
-    expect(calls[0]!.body).toMatchObject({ message: QUESTION })
+    // The chips of the answer look up their names too.
+    expect(calls.find((c) => c.method === 'POST')!.body).toMatchObject({ message: QUESTION })
   })
 
   it('says it counts only when the server may have counted the first', async () => {

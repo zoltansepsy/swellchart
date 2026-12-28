@@ -83,9 +83,9 @@ export const SECTIONS: readonly Section[] = [
   },
   {
     id: 'instruments',
-    label: 'Followed instruments',
+    label: 'Followed markets',
     group: 'personal',
-    description: 'What you get plans and alerts for',
+    description: 'The markets you get plans and alerts for',
     icon: Star,
   },
   {
@@ -106,14 +106,14 @@ export const SECTIONS: readonly Section[] = [
     id: 'analysis',
     label: 'Analysis settings',
     group: 'admin',
-    description: 'How the shared analysis runs, for everyone',
+    description: 'For experts: how the analysis runs, for everyone',
     icon: SlidersHorizontal,
   },
   {
     id: 'watched',
-    label: 'Watched instruments',
+    label: 'Watched markets',
     group: 'admin',
-    description: 'What is analysed and offered to members',
+    description: 'The markets that are analysed and offered to members',
     icon: Eye,
   },
   {
