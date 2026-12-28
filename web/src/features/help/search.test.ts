@@ -12,7 +12,8 @@ import {
 } from './search'
 import { TERM_TEXTS } from './termTexts'
 import { SHOW_VIEW_SETTING } from '@/features/settings/personalFields'
-import type { Screen, TermKey } from './terms'
+import type { TermKey } from './terms'
+import type { Screen } from './termTexts'
 
 describe('help search', () => {
   it.each<[string, TermKey]>([

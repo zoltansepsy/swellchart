@@ -196,11 +196,12 @@ describe('the help panel', () => {
     await userEvent.click(await within(help).findByRole('button', { name: 'Show me' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Keep editing' }))
     await gone()
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(where()).toBe('/settings')
     // One press of back is one screen back, with the guard's question.
     await act(() => go(-1))
     await userEvent.click(await screen.findByRole('button', { name: 'Discard changes' }))
-    expect(where()).toBe('/chart?a=1')
+    await waitFor(() => expect(where()).toBe('/chart?a=1'))
   })
 
   it('does not stay on its entry after "forward" or a reload', async () => {

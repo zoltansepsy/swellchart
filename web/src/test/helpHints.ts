@@ -1,6 +1,6 @@
 /** The help panel's lists against the hints a screen really shows. Test code only. */
-import { TERM_TEXTS } from '@/features/help/termTexts'
-import type { Screen, TermKey } from '@/features/help/terms'
+import { TERM_TEXTS, type Screen } from '@/features/help/termTexts'
+import type { TermKey } from '@/features/help/terms'
 
 export const hints = () =>
   [...document.querySelectorAll('[data-hint]')].map((e) => e.getAttribute('data-hint') as TermKey)
