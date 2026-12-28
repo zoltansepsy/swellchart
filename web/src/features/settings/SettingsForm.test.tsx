@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { settingsKeys } from '@/features/settings/queries'
 import { fakeApi } from '@/test/fakeApi'
 import { resetStores } from '@/test/fixtures'
+import { setViewport } from '@/test/media'
 import { SettingsHarness } from '@/test/SettingsHarness'
 import { analysisSettings, userSettings } from '@/test/settingsFixtures'
 
@@ -258,6 +259,31 @@ describe('analysis settings', () => {
     expect(
       within(screen.getByRole('tab', { name: /Waves/ })).getByText('has errors'),
     ).toBeInTheDocument()
+  })
+})
+
+describe('the parts of the analysis settings on a phone', () => {
+  it('keep unsaved changes when you switch, and lead to a part with an error', async () => {
+    setViewport({ width: 390, height: 844, coarse: true })
+    const calls = fakeApi({})
+    renderAt('/settings/analysis', 'admin')
+    const parts = await screen.findByRole('tablist', { name: 'Parts of these settings' })
+    expect(parts).toHaveAttribute('aria-orientation', 'vertical')
+    await userEvent.click(screen.getByRole('tab', { name: 'Waves' }))
+    const beam = await field(/^Unfinished counts kept(?! per)/)
+    await userEvent.clear(beam)
+    await userEvent.type(beam, '0')
+    await userEvent.click(screen.getByRole('tab', { name: 'Swings' }))
+    const period = await field(/^Candles for the average range/)
+    await userEvent.clear(period)
+    await userEvent.type(period, '15')
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Fix 1 field on Waves')
+    expect(screen.getByRole('tab', { name: /Waves/ })).toHaveAttribute('aria-selected', 'true')
+    expect(await field(/^Unfinished counts kept(?! per)/)).toHaveValue('0')
+    await userEvent.click(screen.getByRole('tab', { name: 'Swings' }))
+    expect(await field(/^Candles for the average range/)).toHaveValue('15')
+    expect(calls).toHaveLength(0)
   })
 })
 

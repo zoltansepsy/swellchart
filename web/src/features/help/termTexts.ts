@@ -451,7 +451,7 @@ const PLANS_AND_MONEY = group('Plans and money', {
     related: ['your-liquidation', 'unrealised'],
   },
   unrealised: {
-    hint: 'What the open position has gained or lost at the mark price. It changes until you close it.',
+    hint: 'What the open position has gained or lost at the mark price, before fees. It changes until you close it.',
     used: ['bybit'],
     related: ['mark-price'],
   },

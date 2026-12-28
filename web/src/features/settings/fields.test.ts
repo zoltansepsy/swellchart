@@ -24,6 +24,8 @@ const specs = [
 ]
 /** Settings the app writes by itself. */
 const WITHOUT_FIELD = ['display.seen']
+/** Read by nothing, so not shown: the values stay as they are. */
+const READ_BY_NOTHING = ['swings.atr_multiples', 'swings.percent_levels']
 const PLAIN_NUMBERS = [
   'waves.confidence_temperature',
   'waves.confluence_weight_cme_gap',
@@ -64,7 +66,7 @@ function leafPaths(root: Record<string, Record<string, unknown>>): string[] {
 describe('the field tables', () => {
   it('have exactly one field for every setting, and none for an unknown one', () => {
     const known = [...leafPaths(all.user), ...leafPaths(all.analysis)]
-      .filter((path) => !WITHOUT_FIELD.includes(path))
+      .filter((path) => ![...WITHOUT_FIELD, ...READ_BY_NOTHING].includes(path))
       .sort()
     expect(specs.map((s) => s.path).sort()).toEqual(known)
   })

@@ -252,7 +252,7 @@ export const ALERTS_PAGE: FormPage = {
         {
           path: 'alerts.target_reached',
           label: 'Target zone reached',
-          help: 'A message when price reaches a target area of a count.',
+          help: 'A message when price reaches a target area of one of the top counts.',
           kind: 'toggle',
         },
         {
@@ -287,7 +287,7 @@ export const ALERTS_PAGE: FormPage = {
         {
           path: 'alerts.gap_proximity_pct',
           label: 'Near means within',
-          help: 'How close price must be, as a share of the price.',
+          help: 'How close price must be to the price that fills the gap, in percent of the current price.',
           kind: 'percent',
           ge: 0,
           enabledWhen: (get) => get('alerts.gap_proximity') === true,
@@ -295,7 +295,7 @@ export const ALERTS_PAGE: FormPage = {
         {
           path: 'alerts.gap_proximity_rearm_pct',
           label: 'Tell me again after moving away',
-          help: 'For the same gap, the next message comes only after price has been this far away.',
+          help: 'For the same gap, the next message comes only after price has been this far from that price.',
           kind: 'percent',
           ge: 0,
           enabledWhen: (get) => get('alerts.gap_proximity') === true,

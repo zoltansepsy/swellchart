@@ -46,9 +46,11 @@ describe('NotificationTray', () => {
       'listitem',
     )
     expect(items).toHaveLength(4)
-    expect(items[0]).toHaveTextContent('Feed stale')
-    expect(items[0]).toHaveTextContent('BTC')
-    expect(items[3]).toHaveTextContent('1d: the leading count is now an impulse up in wave (3)')
+    expect(items[0]).toHaveTextContent('Prices are not arriving')
+    expect(items[0]).toHaveTextContent('BTC · CME continuous')
+    expect(items[3]).toHaveTextContent(
+      'BTCUSDT · Binance spot, 1 day wave counts: 3 new, 10 re-ranked, 2 dropped',
+    )
     expect(useLive.getState().unread).toBe(0)
   })
 
@@ -91,6 +93,31 @@ describe('NotificationTray', () => {
       'href',
       '/settings/alerts',
     )
+  })
+
+  it('says it above the events too, which everybody gets', async () => {
+    useLive.getState().receive(events[1]!)
+    render(
+      <Providers seed={(c) => c.setQueryData(queryKeys.watchlist, { instruments: [] })}>
+        <NotificationTray />
+      </Providers>,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: /^Notifications/ }))
+    expect(await screen.findByRole('heading', { name: 'You follow no market' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Choose markets' })).toHaveAttribute(
+      'href',
+      '/settings/instruments',
+    )
+    expect(screen.getByRole('list', { name: 'Recent events' })).toBeInTheDocument()
+  })
+
+  it('says nothing of following while the markets are not read', async () => {
+    fakeApi({ 'GET /watchlist': [500, { detail: 'no' }] })
+    useLive.getState().receive(events[1]!)
+    tray()
+    await userEvent.click(await screen.findByRole('button', { name: /^Notifications/ }))
+    expect(screen.getByRole('list', { name: 'Recent events' })).toBeInTheDocument()
+    expect(screen.queryByText(/You follow no market/)).not.toBeInTheDocument()
   })
 
   it('tells a member who follows no market, and leads to the switches', async () => {

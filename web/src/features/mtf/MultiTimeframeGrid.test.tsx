@@ -89,7 +89,7 @@ describe('MultiTimeframeGrid', () => {
   it('asks for one analysis summary and no per-timeframe scenario lists', async () => {
     const calls = fakeApi({ [`GET ${SUMMARY}`]: [200, mtfSummary({ conflicts: 1 })] })
     mount()
-    expect(await screen.findByText(/Point different ways/)).toBeInTheDocument()
+    expect(await screen.findByText(/point different ways/)).toBeInTheDocument()
     const paths = calls.map((c) => c.path)
     expect(paths.filter((p) => p.startsWith('/analysis/summary'))).toHaveLength(1)
     expect(paths.filter((p) => p.startsWith('/scenarios'))).toHaveLength(0)

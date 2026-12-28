@@ -51,7 +51,7 @@ export function EquitySection({
           <>
             <dl>
               <dt className="text-xs text-muted-foreground">
-                What your account is worth, open results included
+                What your Unified Trading Account is worth, open results included
               </dt>
               <dd className="price text-xl font-semibold">{formatUsd(c.equity.usd)}</dd>
             </dl>
@@ -96,8 +96,8 @@ export function EquitySection({
               Maker {formatRate(c.fees.maker)} · Taker {formatRate(c.fees.taker)}
             </p>
             <p className="text-xs text-muted-foreground">
-              The share Bybit takes of each trade. Maker: your order waited. Taker: it filled at
-              once.
+              The share Bybit takes of each trade, read for BTCUSDT. Maker: your order waited.
+              Taker: it filled at once. A minus means Bybit pays you.
             </p>
             <Age iso={c.fees.read_at} now={now} stale={old} className="self-start" />
           </>

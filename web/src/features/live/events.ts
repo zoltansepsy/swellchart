@@ -167,9 +167,9 @@ export function nextStep(row: EventRow): string | null {
   if (EVENT_META[row.type].selects && !row.ref_id) return null
   switch (row.type) {
     case 'scenario':
-      return 'Press to see the count on the chart.'
+      return 'Press to see the count.'
     case 'gap':
-      return 'Press to see the gap on the chart.'
+      return row.payload.action === 'removed' ? null : 'Press to see the gap.'
     case 'plan':
       return 'Press to check the plan.'
     case 'road_map':
@@ -198,16 +198,23 @@ function waveSummary(payload: EventRow['payload'], nameFor: (key: string) => str
     .replace(/^count /, 'wave count ')
     .replace('invalidated', 'invalid')
     .replace('superseded', 'replaced')
-  return `${nameFor(key)}, ${CANDLES[tf] ?? tf}: ${what.startsWith('wave') ? what : `wave count: ${what}`}`
+  const where = `${nameFor(key)}, ${CANDLES[tf] ?? tf}`
+  // A run's summary counts several: "3 new, 10 re-ranked, 2 dropped".
+  return /^\d/.test(what) ? `${where} wave counts: ${what}` : `${where}: ${what}`
 }
 
-/** A gap's summary begins with the market's key, which is for the machine: the name goes there. */
-function namedSummary(payload: EventRow['payload'], nameFor: (key: string) => string) {
-  const summary = str(payload.summary)
-  const key = str(payload.instrument)
-  return summary && key && summary.startsWith(`${key}: `)
-    ? `${nameFor(key)}: ${summary.slice(key.length + 2)}`
-    : summary
+/**
+ * A summary with its market's name in front: Bitcoin, ether and the S&P 500 all have gaps and
+ * counts, so "CME gap 96,150 is filled" alone does not say which. A summary that begins with the
+ * market's key, which is for the machine, has the key replaced.
+ */
+function namedSummary(row: EventRow, nameFor: (key: string) => string) {
+  const summary = str(row.payload.summary)
+  const key = str(row.payload.instrument)
+  if (!summary || !key) return summary
+  if (summary.startsWith(`${key}: `)) return `${nameFor(key)}: ${summary.slice(key.length + 2)}`
+  const shared = row.type === 'gap' || row.type === 'scenario'
+  return shared ? `${nameFor(key)}: ${summary}` : summary
 }
 
 /** The tray's title and detail line. An optional payload.summary wins as the detail. */
@@ -218,14 +225,14 @@ export function describeEvent(
   const health = parseHealth(row)
   const title = health
     ? health.status === 'stale'
-      ? 'Feed stale'
-      : 'Feed live again'
+      ? 'Prices are not arriving'
+      : 'Prices arrive again'
     : EVENT_META[row.type].label
   const market = str(row.payload.instrument)
   const planText = row.type === 'plan' ? describePlanEvent(row.payload) : null
   const summary =
     (row.type === 'scenario' ? waveSummary(row.payload, nameFor) : null) ??
-    namedSummary(row.payload, nameFor) ??
+    namedSummary(row, nameFor) ??
     (row.type === 'plan'
       ? planText && market
         ? `${nameFor(market)}: ${planText}`

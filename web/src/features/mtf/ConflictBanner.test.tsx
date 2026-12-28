@@ -16,7 +16,7 @@ describe('ConflictBanner', () => {
     const [one] = mtfSummary({ conflicts: 1 }).conflicts
     render(<ConflictBanner conflicts={[one!]} analysed onShow={onShow} />)
     const banner = screen.getByRole('status')
-    expect(banner).toHaveTextContent('Point different ways')
+    expect(banner).toHaveTextContent('Two candle lengths point different ways')
     expect(banner).toHaveTextContent('4h top count')
     await userEvent.click(
       within(banner).getByRole('button', { name: /show where 4h and 1h differ/i }),

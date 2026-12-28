@@ -12,7 +12,7 @@ import {
   nextStep,
   type EventRow,
 } from '@/features/live/events'
-import { shortName, useInstruments } from '@/features/instruments/instruments'
+import { instrumentName, useInstruments } from '@/features/instruments/instruments'
 import { needsAnswer, useMatches } from '@/features/matches/queries'
 import { TrayMatches } from '@/features/matches/TrayMatches'
 import { formatClock } from '@/lib/format'
@@ -20,8 +20,11 @@ import { useLive } from '@/stores/live'
 import { useMatchReview } from '@/stores/matchReview'
 import { useUi } from '@/stores/ui'
 
-// Loaded when an empty tray is first opened: it asks what the member follows.
+// Loaded when the tray is first opened: they ask what the member follows.
 const NothingNew = lazy(() => import('./NothingNew').then((m) => ({ default: m.NothingNew })))
+const FollowsNoneNote = lazy(() =>
+  import('./NothingNew').then((m) => ({ default: m.FollowsNoneNote })),
+)
 
 /**
  * The bell with this session's live events, newest first, and above them the Bybit trades that wait
@@ -49,11 +52,17 @@ export function NotificationTray({ defaultOpen = false }: { defaultOpen?: boolea
 
   const nameFor = (key: string) => {
     const found = instruments?.find((i) => i.key === key)
-    return found ? shortName(found) : key
+    return found ? instrumentName(found) : key
   }
   const change = (next: boolean) => {
     setOpen(next)
     if (next) markRead()
+  }
+
+  // As for an event: what closes the tray gives the focus back to the bell.
+  const leave = () => {
+    bell.current?.focus()
+    setOpen(false)
   }
 
   const item = (row: EventRow) => {
@@ -146,15 +155,15 @@ export function NotificationTray({ defaultOpen = false }: { defaultOpen?: boolea
               }}
             />
           )}
+          {(events.length > 0 || waiting.length > 0) && (
+            <Suspense fallback={null}>
+              <FollowsNoneNote onNavigate={leave} />
+            </Suspense>
+          )}
           {events.length === 0 ? (
             waiting.length === 0 && (
               <Suspense fallback={null}>
-                <NothingNew
-                  onNavigate={() => {
-                    bell.current?.focus()
-                    setOpen(false)
-                  }}
-                />
+                <NothingNew onNavigate={leave} />
               </Suspense>
             )
           ) : (

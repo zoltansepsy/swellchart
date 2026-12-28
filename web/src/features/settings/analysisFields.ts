@@ -23,22 +23,6 @@ export const ANALYSIS_PAGES: FormPage[] = [
             ge: 2,
           },
           {
-            path: 'swings.atr_multiples',
-            label: 'Swing sizes in average ranges',
-            help: 'How far price must turn to mark a swing point, coarse to fine, in ATR.',
-            kind: 'numberList',
-            unit: '× ATR',
-            gt: 0,
-          },
-          {
-            path: 'swings.percent_levels',
-            label: 'Swing sizes in percent',
-            help: 'How far price must turn to mark a swing point on 1 day and 1 week candles.',
-            kind: 'percentList',
-            gt: 0,
-            lt: 1,
-          },
-          {
             path: 'swings.sensitivity',
             label: 'Swing size per candle length',
             help: 'Coarse, medium and fine: a turn such as 10%, or average ranges such as 2.5atr.',
@@ -167,8 +151,8 @@ export const ANALYSIS_PAGES: FormPage[] = [
           },
           {
             path: 'waves.confidence_temperature',
-            label: 'Ranking sharpness',
-            help: 'How strongly better scores take share from worse ones. Smaller is sharper.',
+            label: 'Ranking softness',
+            help: 'How evenly the share is spread over the counts. A smaller value gives the best scores more.',
             kind: 'number',
             gt: 0,
             calibrate: true,
@@ -412,7 +396,7 @@ export const ANALYSIS_PAGES: FormPage[] = [
     label: 'Data',
     groups: [
       {
-        title: 'Instruments and history',
+        title: 'Markets and history',
         fields: [
           {
             path: 'data.timeframes',

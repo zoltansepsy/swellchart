@@ -52,7 +52,9 @@ export function ConflictBanner({ conflicts, analysed, bitcoinOnly, onShow }: Con
     >
       <AlertTriangle className="size-3.5 shrink-0 text-warning" aria-hidden />
       <span className="shrink-0 font-medium text-foreground">
-        {conflicts.length === 1 ? 'Point different ways' : `${conflicts.length} pairs differ`}
+        {conflicts.length === 1
+          ? 'Two candle lengths point different ways'
+          : `${conflicts.length} pairs differ`}
       </span>
       <span className="min-w-0 truncate text-muted-foreground" title={first.summary}>
         {title(first)}: {first.summary}

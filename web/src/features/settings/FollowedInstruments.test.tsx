@@ -93,7 +93,7 @@ describe('followed markets', () => {
     )
     expect(
       await screen.findByText(
-        'You follow no market, so you get no trade plans, and no alerts about wave counts or gaps.',
+        'You follow no market, so you get no new trade plans, and no Telegram alerts about wave counts, gaps or the trend filter.',
       ),
     ).toBeInTheDocument()
   })

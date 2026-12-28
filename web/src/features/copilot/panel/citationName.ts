@@ -2,14 +2,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { fetchGap, findCachedGap, gapKeys } from '@/features/gaps/api'
 import { isBitcoin, plainName } from '@/features/instruments/instruments'
-import {
-  findCachedScenario,
-  scenarioDetailPath,
-  scenarioKeys,
-  type ScenarioDetail,
-} from '@/features/scenarios/api'
+import { findCachedScenario, scenarioKeys, type ScenarioDetail } from '@/features/scenarios/api'
 import { api } from '@/lib/api'
-import type { CopilotRef } from '@/lib/copilot'
+import { refLabel, type CopilotRef } from '@/lib/copilot'
 import type { Gap } from '@/lib/gaps'
 
 const CANDLES: Record<string, string> = {
@@ -20,7 +15,7 @@ const CANDLES: Record<string, string> = {
   '1w': '1 week',
 }
 
-/** "CME gap 17 Dec", "S&P 500 CME gap 17 Dec 2025": the day it appeared. */
+/** "CME gap 17 Dec (4512)": the day it appeared, and the number the answer uses. */
 function gapName(gap: Gap): string {
   const formed = new Date(gap.formed_at)
   const day = formed.toLocaleDateString('en-GB', {
@@ -30,42 +25,57 @@ function gapName(gap: Gap): string {
   })
   const what = gap.kind === 'fvg' ? 'fair value gap' : 'CME gap'
   const market = isBitcoin(gap.instrument) ? '' : `${plainName(gap.instrument.split('@')[0]!)} `
-  const name = `${market}${what} ${day}`
+  const name = `${market}${what} ${day}${gap.tf ? `, ${gap.tf}` : ''} (${gap.id})`
   return name[0]!.toUpperCase() + name.slice(1)
 }
 
-/** "Main count, 1 day", by its place in the ranking now. */
-function countName({ scenario }: ScenarioDetail): string {
-  const length = CANDLES[scenario.timeframe] ?? scenario.timeframe
-  if (scenario.current === false || scenario.rank === null) return `Earlier count, ${length}`
-  return `${scenario.rank === 1 ? 'Main count' : `Count ${scenario.rank}`}, ${length}`
+/** "Count 1d #123, now ranked 4": the identifier the answer uses, and its place in the ranking. */
+function countName(ref: CopilotRef, { scenario }: ScenarioDetail): string {
+  const name = `Count ${refLabel(ref)}`
+  return scenario.current === false || scenario.rank === null
+    ? `${name}, ended`
+    : `${name}, now ranked ${scenario.rank}`
 }
+
+// A name is read once per cited item. The keys are outside the roots that count and gap events
+// refetch, and the realtime reconnect leaves them alone.
+const ONCE = {
+  staleTime: Infinity,
+  gcTime: Infinity,
+  retry: false,
+  retryOnMount: false,
+  refetchOnReconnect: false,
+  meta: { refetchOnRealtimeReconnect: false },
+} as const
 
 /**
  * The name of what a citation points at, once it is known; until then, and for what cannot be
  * found, undefined. A plan goes by its number, which the plans screen shows too.
  */
-export function useCitationName({ kind, id }: CopilotRef): string | undefined {
+export function useCitationName(ref: CopilotRef): string | undefined {
+  const { kind, id } = ref
   const client = useQueryClient()
   const gap = useQuery({
-    queryKey: gapKeys.one(id),
+    ...ONCE,
+    queryKey: ['citation-name', 'gap', id],
     queryFn: () => fetchGap(id),
-    initialData: () => findCachedGap(client, id),
+    initialData: () => (kind === 'gap' ? findCachedGap(client, id) : undefined),
     enabled: kind === 'gap' && /^\d+$/.test(id),
-    staleTime: Infinity,
-    retry: false,
   })
+  // A count already on screen or looked at needs no request, and its rank stays current.
+  const cached =
+    kind === 'scenario'
+      ? (findCachedScenario(client, id) ??
+        client.getQueryData<ScenarioDetail>(scenarioKeys.detail(id)))
+      : undefined
   const count = useQuery({
-    queryKey: scenarioKeys.detail(id),
-    queryFn: () => api<ScenarioDetail>(scenarioDetailPath(id)),
-    // A list on screen holds the count already: no request of its own then.
-    placeholderData: () => findCachedScenario(client, id),
-    enabled: kind === 'scenario' && !findCachedScenario(client, id),
-    staleTime: 30_000,
-    retry: false,
+    ...ONCE,
+    queryKey: ['citation-name', 'scenario', id],
+    // One snapshot: the history is not needed for a name.
+    queryFn: () => api<ScenarioDetail>(`/scenarios/${encodeURIComponent(id)}?history_limit=1`),
+    enabled: kind === 'scenario' && !cached,
   })
   if (kind === 'gap') return gap.data && gapName(gap.data)
-  if (kind !== 'scenario') return undefined
-  const found = count.data ?? findCachedScenario(client, id)
-  return found && countName(found)
+  const found = cached ?? count.data
+  return found && countName(ref, found)
 }

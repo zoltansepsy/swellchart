@@ -2,7 +2,6 @@ import type { QueryClient } from '@tanstack/react-query'
 
 import { CopilotDrawer } from '@/features/copilot/CopilotDrawer'
 import { copilotKeys } from '@/features/copilot/panel/api'
-import { gapKeys } from '@/features/gaps/api'
 import { scenarioKeys } from '@/features/scenarios/api'
 import { capText, LOST_CONTACT } from '@/features/copilot/panel/failures'
 import { ApiError } from '@/lib/api'
@@ -83,7 +82,7 @@ function Frame({ seed = seedCopilot }: { seed?: (client: QueryClient) => void })
 function seedCited(client: QueryClient) {
   for (const id of [4512, 4520]) {
     const formed_at = id === 4512 ? '2026-12-12T22:00:00Z' : '2026-12-17T22:00:00Z'
-    client.setQueryData(gapKeys.one(String(id)), fixtureGap({ id, formed_at }))
+    client.setQueryData(['citation-name', 'gap', String(id)], fixtureGap({ id, formed_at }))
   }
   const count = fixtureScenarios({ bars: fixtureBars({ count: 300, tf: '1d' }), tf: '1d' })[0]!
   client.setQueryData(scenarioKeys.detail('btc-1d-000001'), fixtureDetail({ ...count, rank: 1 }))
@@ -139,16 +138,23 @@ export const Incomplete = meta.story({
   render: () => <Frame seed={withReply(incompleteReply)} />,
 })
 
+const longReply = fixtureReply({
+  content: `${REPLY_TEXT}\n\n\`\`\`\n${'entry 103.8  stop 99.9  target 113.8 '.repeat(3)}\n\`\`\`\n\n${REPLY_TEXT}`,
+})
+
 export const LongAnswer = meta.story({
   beforeEach: open({ chat: '17' }),
+  render: () => <Frame seed={withReply(longReply)} />,
+})
+
+/** The phone's sheet with a long answer and a table: the 390 px pictures and text check. */
+export const PhoneAnswer = meta.story({
+  tags: ['!desktop-only'],
+  beforeEach: open({ chat: '17' }),
   render: () => (
-    <Frame
-      seed={withReply(
-        fixtureReply({
-          content: `${REPLY_TEXT}\n\n\`\`\`\n${'entry 103.8  stop 99.9  target 113.8 '.repeat(3)}\n\`\`\`\n\n${REPLY_TEXT}`,
-        }),
-      )}
-    />
+    <Providers seed={withReply(longReply)}>
+      <CopilotDrawer mode="phone" />
+    </Providers>
   ),
 })
 
