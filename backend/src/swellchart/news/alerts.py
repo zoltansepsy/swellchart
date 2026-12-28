@@ -1,11 +1,12 @@
 """What leaves the news store for a member: the Telegram alerts of the topics they asked for, and
 the headlines of the daily brief. What counts, and from when, is `marking_version`, through
-`NewsStore.marks` with no source named: the feeds alone. Alert text never reaches the log."""
+`NewsStore.marks`: the feeds, and Tree News in the alerts of a member who asked for it (the brief
+has the feeds alone). Alert text never reaches the log."""
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -16,11 +17,13 @@ from swellchart.alerts.model import AlertDraft, BriefMember
 from swellchart.alerts.quiet import in_quiet_hours
 from swellchart.alerts.store import AlertStore
 from swellchart.db import why
-from swellchart.domain import AlertType, NewsTopic
+from swellchart.domain import AlertType, NewsSource, NewsTopic
+from swellchart.moves.headlines import title_words
 from swellchart.news.model import IMPORTANT, Marked
-from swellchart.news.sources import OFFICIAL
+from swellchart.news.sources import FEEDS, OFFICIAL
 from swellchart.news.store import NewsStore
 from swellchart.news.text import alert
+from swellchart.news.tree.parse import without_tracking
 from swellchart.settings import AlertSettings
 
 log = logging.getLogger("swellchart.worker")
@@ -28,6 +31,9 @@ log = logging.getLogger("swellchart.worker")
 # How long after a headline was received it can still be sent.
 WINDOW = timedelta(minutes=10)
 HOUR = timedelta(hours=1)
+# One article can arrive twice, from its own site and from Tree News, in either order: a title or a
+# link a member was told this long ago is not sent again.
+SAME_STORY = timedelta(hours=24)
 # An edit is sent only this soon after its article came out.
 FRESH_EDIT = timedelta(hours=1)
 BRIEF_SHOWN = 5
@@ -69,6 +75,32 @@ def _key(m: Marked) -> str:
     return f"news:{m.headline.first.id}"
 
 
+def _story(m: Marked) -> dict[str, str]:
+    """What tells that two items are one; stored with the alert."""
+    latest = m.headline.latest
+    story = {"title": " ".join(title_words(latest.title)), "source": m.version.source.value}
+    if latest.link:
+        story["link"] = without_tracking(latest.link)
+    return story
+
+
+def _untold(found: Sequence[Marked], told: Sequence[Mapping[str, str]]) -> list[Marked]:
+    """Those of `found`, in order, that are no story the member was told and no story of an
+    earlier one of them."""
+    titles = {t.get("title") for t in told}
+    links = {t.get("link") for t in told}
+    kept = []
+    for m in found:
+        story = _story(m)
+        link = story.get("link")
+        if story["title"] in titles or (link and link in links):
+            continue
+        titles.add(story["title"])
+        links.add(link)
+        kept.append(m)
+    return kept
+
+
 class NewsAlertJob:
     def __init__(
         self,
@@ -87,13 +119,16 @@ class NewsAlertJob:
         """The number of alerts queued."""
         now = self._clock()
         since = now - WINDOW
+        sources = (*FEEDS, NewsSource.TREE)  # who gets Tree's is decided per member
         # The same rule as the marks', one topic at a time: a member with one topic on hears of
         # an item that was first on another one.
         found = sorted(
             (
                 m
                 for topic in (*IMPORTANT, NewsTopic.EXCHANGE)
-                for m in self._news.marks(limit=_READ, since=since, topics=(topic,))
+                for m in self._news.marks(
+                    limit=_READ, since=since, sources=sources, topics=(topic,)
+                )
                 if _fresh(m)
             ),
             key=lambda m: m.version.version,  # of two topics of one item, the earlier version
@@ -122,8 +157,10 @@ class NewsAlertJob:
         for m in found:
             # What arrived in quiet hours is not sent after them either. The brief has it,
             # exchange news excepted.
-            if m.version.topic in topics and not in_quiet_hours(
-                m.version.received_at, s.quiet_hours, tz
+            if (
+                m.version.topic in topics
+                and (s.news_tree or m.version.source is not NewsSource.TREE)
+                and not in_quiet_hours(m.version.received_at, s.quiet_hours, tz)
             ):
                 mine.setdefault(_key(m), m)
         if not mine:
@@ -139,6 +176,9 @@ class NewsAlertJob:
             ),
         )
         if room <= 0 or not fresh:
+            return 0
+        fresh = _untold(fresh, self._alerts.news_told(member.user_id, now - SAME_STORY))
+        if not fresh:
             return 0
         chosen = fresh[:room]
         drafts = [self._draft(member, m, now, tz, last=i == room - 1) for i, m in enumerate(chosen)]
@@ -162,4 +202,5 @@ class NewsAlertJob:
             feeds=(),
             deliver_after=now,
             held=False,
+            payload=_story(m),
         )

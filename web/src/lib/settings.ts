@@ -61,6 +61,8 @@ export interface AlertSettings {
   news_macro: boolean
   news_exchange: boolean
   news_per_hour: number
+  news_tree: boolean
+  price_move: boolean
 }
 
 export type ViewName = 'simple' | 'pro'

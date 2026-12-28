@@ -321,6 +321,19 @@ export const ALERTS_PAGE: FormPage = {
       ],
     },
     {
+      title: 'Sudden moves',
+      description:
+        'At most one message an hour (a move twice as large may break this once) and five a day (UTC). None in quiet hours. Context, not a signal.',
+      fields: [
+        {
+          path: 'alerts.price_move',
+          label: 'Sudden moves of Bitcoin',
+          help: 'A move of at least 1.2% in 5 minutes or 2% in 15, far more than usual for the hour, with the headlines published around it. Sent also if you follow no market.',
+          kind: 'toggle',
+        },
+      ],
+    },
+    {
       title: 'News',
       description: 'Headlines as they arrive. None in quiet hours. Context, not a signal.',
       fields: [

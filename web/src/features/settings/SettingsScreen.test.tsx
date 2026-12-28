@@ -146,6 +146,8 @@ it('shows the alerts page when the server does not send the account switches yet
     'news_macro',
     'news_exchange',
     'news_per_hour',
+    'news_tree',
+    'price_move',
   ]
   const alerts = Object.fromEntries(
     Object.entries(userSettings.alerts).filter(([key]) => !missing.includes(key)),
