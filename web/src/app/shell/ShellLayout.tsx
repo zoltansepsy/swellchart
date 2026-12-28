@@ -13,6 +13,7 @@ import { HelpHost } from '@/components/HelpHost'
 import { CopilotDrawer } from '@/features/copilot/CopilotDrawer'
 import { ConnectedStaleBanner } from '@/features/live/StaleDataBanner'
 import { MatchDialogHost } from '@/features/matches/MatchDialogHost'
+import { PANEL } from '@/lib/panels'
 import { cn } from '@/lib/utils'
 import { useUi } from '@/stores/ui'
 
@@ -30,7 +31,7 @@ export function ShellLayout({ layout }: { layout: Layout }) {
   const sidePanelOpen = useUi((s) => s.sidePanel !== 'closed')
   const copilotOpen = useUi((s) => s.copilotOpen) && mode !== 'phone'
   const onChart = useLocation().pathname === '/chart'
-  // The banner stops at the panel's edge (w-80 = 20 rem) instead of running under it.
+  // The banner stops at the panel's edge instead of running under it.
   const panelOpen = (mode === 'desktop' && inspectorOpen) || (mode === 'tablet' && sidePanelOpen)
   return (
     <div
@@ -58,7 +59,7 @@ export function ShellLayout({ layout }: { layout: Layout }) {
             // Lists make room beside the copilot; padding would resize the chart, so it is overlaid.
             className={cn(
               'relative min-h-0 flex-1 overflow-auto outline-none',
-              mode === 'desktop' && copilotOpen && !onChart && 'pr-112',
+              mode === 'desktop' && copilotOpen && !onChart && PANEL.copilotDesktop.room,
             )}
           >
             <Outlet />
@@ -69,10 +70,10 @@ export function ShellLayout({ layout }: { layout: Layout }) {
               'pointer-events-none absolute top-2 left-2 z-20',
               copilotOpen
                 ? mode === 'desktop'
-                  ? 'right-[28.5rem]'
-                  : 'right-[24.5rem]'
+                  ? PANEL.copilotDesktop.banner
+                  : PANEL.copilotTablet.banner
                 : panelOpen
-                  ? 'right-[20.5rem]'
+                  ? PANEL.side.banner
                   : 'right-2',
             )}
           >

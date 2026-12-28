@@ -1,9 +1,9 @@
 import { fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import { OverlayToggles } from '@/app/shell/OverlayToggles'
 import { useShortcuts } from '@/app/useShortcuts'
 import { CommandPaletteHost } from '@/components/CommandPaletteHost'
+import { LayerList } from '@/features/chart/layers/LayerList'
 import { ContextCard } from '@/features/context/ContextCard'
 import { gapMarketFor } from '@/features/gaps/chart/markets'
 import {
@@ -92,13 +92,13 @@ describe('more markets', () => {
     useUi.setState({ instrument: 'ETHUSDT@bybit-perp' })
     render(
       <Providers>
-        <OverlayToggles />
+        <LayerList />
       </Providers>,
     )
-    for (const name of [/^FVGs/, /^Wave counts$/, /^Trend filter/]) {
-      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+    for (const name of ['Fair value gaps', 'Wave counts', 'Trend filter']) {
+      expect(screen.queryByRole('switch', { name })).not.toBeInTheDocument()
     }
-    expect(screen.getByRole('button', { name: /^Gaps/ })).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'CME gaps' })).toBeInTheDocument()
     expect(screen.getByText(/are for Bitcoin only/)).toBeInTheDocument()
   })
 })
@@ -134,8 +134,8 @@ describe('what only Bitcoin has', () => {
         <CommandPaletteHost />
       </Providers>,
     )
-    expect(await screen.findAllByRole('option', { name: /^Gaps (on|off)/ })).not.toHaveLength(0)
-    expect(screen.queryByRole('option', { name: /^FVGs/ })).not.toBeInTheDocument()
+    expect(await screen.findAllByRole('option', { name: /^CME gaps (on|off)/ })).not.toHaveLength(0)
+    expect(screen.queryByRole('option', { name: /^Fair value gaps/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('option', { name: /^Wave counts (on|off)/ })).not.toBeInTheDocument()
     expect(
       screen.queryByText('Wave counts', { selector: '[cmdk-group-heading]' }),

@@ -123,6 +123,7 @@ export function moveSpots(groups: readonly MoveGroup[], where: Where): SpotLabel
       atNewest: where.phone,
       // Before the news, after the levels and wave counts.
       rank: 15.45 + i / 100_000,
+      afterLevels: true,
       places: (w, h) => {
         const at = end()
         if (!at) return []

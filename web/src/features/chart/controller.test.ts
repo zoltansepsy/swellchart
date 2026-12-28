@@ -380,6 +380,35 @@ describe('ChartController cursor', () => {
     expect(chart.setCrosshairPosition).not.toHaveBeenCalled()
   })
 
+  it('counts every zoom press, also before the chart has drawn the last one', () => {
+    const { controller, chart } = setup()
+    controller.setData('k', history, [])
+    const timeScale = (
+      chart.timeScale as unknown as () => Record<string, ReturnType<typeof vi.fn>>
+    )()
+    timeScale.applyOptions!.mockClear()
+    vi.stubGlobal('requestAnimationFrame', () => 1) // the chart has not drawn yet
+    controller.act({ type: 'zoom', dir: 1 })
+    controller.act({ type: 'zoom', dir: 1 })
+    const spacings = timeScale.applyOptions!.mock.calls.map(
+      ([options]) => (options as { barSpacing: number }).barSpacing,
+    )
+    expect(spacings[1]).toBeCloseTo(spacings[0]! * 1.25)
+  })
+
+  it('zooms one step from the drawn bars, both ends of the range counted', () => {
+    const { controller, chart } = setup()
+    controller.setData('k', history, [])
+    const timeScale = (
+      chart.timeScale as unknown as () => Record<string, ReturnType<typeof vi.fn>>
+    )()
+    // 800 px hold 100 bars: the range from the first to the last of them is 99 wide.
+    timeScale.getVisibleLogicalRange = vi.fn(() => ({ from: 0, to: 99 }))
+    timeScale.applyOptions!.mockClear()
+    controller.act({ type: 'zoom', dir: 1 })
+    expect(timeScale.applyOptions).toHaveBeenCalledWith({ barSpacing: 10 })
+  })
+
   it('moves the reading cursor and announces on arrows, Home and End', () => {
     const { controller, store, announce } = setup()
     controller.setData('k', history, [])

@@ -28,6 +28,8 @@ export interface CandlesState {
   hasOlder: boolean
   loadingOlder: boolean
   olderError: unknown
+  /** When `olderError` happened, in ms. */
+  olderErrorAt?: number
   loadOlder: () => void
   retry: () => void
   refreshRecent: () => void
@@ -117,6 +119,7 @@ export function useCandles(
     hasOlder: hasNextPage,
     loadingOlder: isFetchingNextPage,
     olderError: isFetchNextPageError ? history.error : null,
+    olderErrorAt: history.errorUpdatedAt,
     loadOlder,
     retry,
     refreshRecent,

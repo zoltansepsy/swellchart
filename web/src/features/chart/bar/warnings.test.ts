@@ -60,8 +60,7 @@ describe('the words of the warnings', () => {
     })
     expect(warnings.map((w) => w.text)).toEqual([
       'Disagrees with 4h',
-      'Market mood: crowded long',
-      'Market mood: tense',
+      'Market mood: crowded long, tense',
     ])
     expect(warnings[1]!.detail).toContain('The Market mood card has the figures.')
   })

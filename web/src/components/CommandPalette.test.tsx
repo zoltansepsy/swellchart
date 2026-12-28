@@ -54,7 +54,7 @@ describe('command palette wave counts', () => {
 
   it('has no group when no counts are stored', async () => {
     renderPalette([])
-    await screen.findByText('Overlays')
+    await screen.findByText('Layers')
     expect(
       screen.queryByText('Wave counts', { selector: '[cmdk-group-heading]' }),
     ).not.toBeInTheDocument()
@@ -68,15 +68,15 @@ describe('command palette wave counts', () => {
 
   it('offers the positions switch only with a connected account', async () => {
     const { unmount } = renderPalette()
-    await screen.findByRole('option', { name: /Gaps off/ })
-    expect(screen.queryByRole('option', { name: /Positions/ })).toBeNull()
+    await screen.findByRole('option', { name: /CME gaps off/ })
+    expect(screen.queryByRole('option', { name: /Your position/ })).toBeNull()
     unmount()
     render(
       <Providers seed={(client) => seedAccount(client)}>
         <CommandPaletteHost />
       </Providers>,
     )
-    await userEvent.click(await screen.findByRole('option', { name: 'Positions off' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Your position off' }))
     expect(useUi.getState().showPositions).toBe(false)
   })
 })

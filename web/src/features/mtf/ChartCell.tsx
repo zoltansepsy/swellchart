@@ -3,9 +3,10 @@ import { createPortal } from 'react-dom'
 
 import { ChartView } from '@/features/chart/ChartView'
 import { olderState } from '@/features/chart/bar/older'
-import { CellReading } from '@/features/chart/bar/Reading'
+import { CellReading, CompactCellReading } from '@/features/chart/bar/Reading'
 import type { CandlesState } from '@/features/chart/useCandles'
 import { CellHead } from '@/features/mtf/CellHead'
+import { useSmallCell } from '@/features/mtf/useSmallCell'
 import { CellSummaryLine } from '@/features/mtf/CellSummaryLine'
 import { cellSentence } from '@/features/mtf/cellSentence'
 import { CrosshairSyncLink } from '@/features/mtf/CrosshairSyncLink'
@@ -72,10 +73,12 @@ export function ChartCellView({
   extra,
 }: ChartCellViewProps) {
   const [head, setHead] = useState<HTMLDivElement | null>(null)
+  const [cell, setCell] = useState<HTMLDivElement | null>(null)
+  const small = useSmallCell(cell)
   const own = rows === undefined
   const state = { stream: live.status, candles }
   return (
-    <div className="flex size-full flex-col">
+    <div ref={setCell} className="flex size-full flex-col">
       {own && (
         <CellHead
           tf={tf}
@@ -103,7 +106,8 @@ export function ChartCellView({
             <>
               {rows?.(state)}
               {extra?.(state)}
-              {head && createPortal(<CellReading />, head)}
+              {head &&
+                (small ? <CompactCellReading head={head} /> : createPortal(<CellReading />, head))}
               {counts && (
                 <ScenarioLayer
                   shown={counts.shown}

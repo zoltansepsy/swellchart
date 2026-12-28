@@ -36,6 +36,17 @@ const COLUMN_SHARE = 0.45
 const NEVER_FOLD = 3
 /** Spots with one `mergeKey` whose first places are this close are one spot. */
 const SAME_SPOT = 20
+/**
+ * A pane narrower and lower than this, as on a small phone, shows few labels: the candles would
+ * stand behind them. The ones farthest from the price go into "+n more labels" first; one's own
+ * entry, stop and liquidation, the price and every label with a warning stay.
+ */
+export const SMALL_WIDTH = 420
+export const SMALL_HEIGHT = 240
+export const SMALL_LABELS = 6
+
+export const isSmallPane = (width: number, height: number) =>
+  width < SMALL_WIDTH && height < SMALL_HEIGHT
 /** The layout is made for this many spots in view; the best ranked are the ones placed. */
 export const MOST_SPOTS = 60
 const PADDING = 14
@@ -357,6 +368,7 @@ function dropOne(
   length: number,
   keep: boolean,
   currentY: number | null,
+  byDistance = false,
 ): number {
   let worst = -1
   let rank = -Infinity
@@ -364,6 +376,7 @@ function dropOne(
   for (let i = 0; i < length; i++) {
     const row = rows[out.rows[i]!]!
     if (!!out.keeps[i] !== keep) continue
+    const own = byDistance ? 0 : row.rank
     const far =
       keep || currentY === null
         ? 0
@@ -372,9 +385,9 @@ function dropOne(
     const later =
       far > distance ||
       (far === distance && row.members[0]!.id > rows[out.rows[worst]!]!.members[0]!.id)
-    if (row.rank > rank || (row.rank === rank && later)) {
+    if (own > rank || (own === rank && later)) {
       worst = i
-      rank = row.rank
+      rank = own
       distance = far
     }
   }
@@ -396,6 +409,12 @@ export function layoutColumn(rows: readonly LevelRow[], view: ColumnView, out: C
   out.dropped = 0
   out.into.fill(UNSHOWN)
   out.folded.fill(-1)
+
+  const small = isSmallPane(width, height)
+  const stays = (row: LevelRow) =>
+    small
+      ? row.members.some((m) => m.stays || m.kind === 'price' || m.warn !== undefined)
+      : row.keep
 
   let length = 0
   let keeps = 0
@@ -432,7 +451,7 @@ export function layoutColumn(rows: readonly LevelRow[], view: ColumnView, out: C
       out.counts[same] = out.counts[same]! + 1
       out.folded[i] = out.rows[same]!
       // The one label must stay if any level it stands for must.
-      if (row.keep && !out.keeps[same]) {
+      if (stays(row) && !out.keeps[same]) {
         out.keeps[same] = 1
         keeps++
       }
@@ -440,9 +459,9 @@ export function layoutColumn(rows: readonly LevelRow[], view: ColumnView, out: C
     }
     out.rows[length] = i
     out.counts[length] = 1
-    out.keeps[length] = row.keep ? 1 : 0
+    out.keeps[length] = stays(row) ? 1 : 0
     out.heights[length] = y
-    if (row.keep) keeps++
+    if (stays(row)) keeps++
     length++
   }
 
@@ -469,8 +488,9 @@ export function layoutColumn(rows: readonly LevelRow[], view: ColumnView, out: C
   const room = bottom - top
   let h = LEVEL_HEIGHT
   let most = fit(room, h)
-  while (length > most) {
-    const next = dropOne(out, rows, length, false, currentY)
+  const wanted = small ? Math.min(most, Math.max(SMALL_LABELS, keeps)) : most
+  while (length > wanted) {
+    const next = dropOne(out, rows, length, false, currentY, small)
     if (next === length) break
     length = next
   }
@@ -602,6 +622,8 @@ export interface SpotView {
   leaders: readonly Segment[]
   /** Taken boxes, with their leader lines, that give way to a label that must be read. */
   yielding?: readonly { box: Box; leaders: readonly Segment[] }[]
+  /** A small pane has folded level labels: labels that come after them have no place. */
+  levelsFolded?: boolean
   /**
    * Whether a box would cover a candle: its body, or with `bodyOnly` false anything from its high
    * to its low.
@@ -772,7 +794,7 @@ export function layoutSpots(spots: readonly SpotLabel[], view: SpotView): Spots 
     // Its point is off the pane: nothing to name, and nothing dropped for want of room.
     if (label.places(spotWidth(label, label.text, measure), SPOT_HEIGHT).length === 0) continue
     // Far past what a pane can hold: counted, not tried, so that a zoom out stays smooth.
-    if (tried++ >= MOST_SPOTS) {
+    if (tried++ >= MOST_SPOTS || (view.levelsFolded && label.afterLevels)) {
       out.dropped += members.length
       out.lost.push(...members)
       continue

@@ -143,6 +143,9 @@ export class ChartController {
   private pending: MouseEventParams | null = null
   private hoveredNow: { id: string; x: number; y: number } | null = null
   private frame = 0
+  /** The bar spacing a zoom press asked for, until the chart has drawn it. */
+  private zoomAsked: number | null = null
+  private zoomFrame = 0
   private destroyed = false
   private keyboardCursor = false
   private readonly userCursorListeners = new Set<UserCursorListener>()
@@ -1163,13 +1166,21 @@ export class ChartController {
         return
       }
       case 'zoom': {
-        const spacing = currentBarSpacing(this.chart)
+        // A press before the next drawing starts from what the last one asked for: the chart
+        // still shows the old bars then, and quick presses would be lost.
+        const spacing = this.zoomAsked ?? this.drawnSpacing()
         const min = time.options().minBarSpacing
-        const next = action.dir === 1 ? spacing * 1.25 : spacing / 1.25
+        const next = Math.min(
+          MAX_BAR_SPACING,
+          Math.max(min, action.dir === 1 ? spacing * 1.25 : spacing / 1.25),
+        )
+        this.zoomAsked = next
+        cancelAnimationFrame(this.zoomFrame)
+        this.zoomFrame = requestAnimationFrame(() => (this.zoomAsked = null))
         // Scrolled away, the right edge stays: with the labels' room in pixels the library
         // would move it as the bars grow.
         const position = this.labels.scrolledAway ? time.scrollPosition() : null
-        time.applyOptions({ barSpacing: Math.min(MAX_BAR_SPACING, Math.max(min, next)) })
+        time.applyOptions({ barSpacing: next })
         if (position !== null) time.scrollToPosition(position, false)
         return
       }
@@ -1320,10 +1331,23 @@ export class ChartController {
     return this.feed.data().length
   }
 
+  /**
+   * The bar spacing as drawn, to zoom from: the option does not follow wheel and pinch. The
+   * visible range holds both of its end bars, so one bar more than their difference.
+   */
+  private drawnSpacing(): number {
+    const time = this.chart.timeScale()
+    const range = time.getVisibleLogicalRange()
+    const width = time.width()
+    if (!range || width <= 0) return time.options().barSpacing
+    return width / Math.max(1, range.to - range.from + 1)
+  }
+
   destroy() {
     if (this.destroyed) return
     this.destroyed = true
     if (this.frame) cancelAnimationFrame(this.frame)
+    cancelAnimationFrame(this.zoomFrame)
     this.cancelPending()
     this.labels.dispose()
     this.chart.unsubscribeCrosshairMove(this.onCrosshair)

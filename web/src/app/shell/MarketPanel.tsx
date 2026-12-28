@@ -1,7 +1,6 @@
-import { ContextSection } from '@/app/shell/lazyViews'
+import { ContextSection, LayerSection } from '@/app/shell/lazyViews'
 import { TimeframePicker } from '@/app/shell/TimeframePicker'
-import { OverlayToggles } from '@/app/shell/OverlayToggles'
-import { PivotPicker } from '@/app/shell/PivotPicker'
+import { label } from '@/features/help/terms'
 import { WatchList } from '@/features/instruments/WatchList'
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -13,13 +12,18 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   )
 }
 
-/** Instrument, timeframe and overlays: the market controls shared by the rail, side panel and sheet. */
+/**
+ * The market controls shared by the rail, side panel and sheet: the markets, the Market mood and,
+ * where the screen has no Layers button (a phone), the layers.
+ */
 export function MarketPanel({
   onSelectInstrument,
   showTimeframes = true,
+  showLayers = false,
 }: {
   onSelectInstrument?: (key: string) => void
   showTimeframes?: boolean
+  showLayers?: boolean
 }) {
   return (
     <div className="flex flex-col">
@@ -33,10 +37,11 @@ export function MarketPanel({
           <TimeframePicker orientation="vertical" />
         </Section>
       )}
-      <Section title="Overlays">
-        <OverlayToggles />
-        <PivotPicker />
-      </Section>
+      {showLayers && (
+        <Section title={label('layers')}>
+          <LayerSection />
+        </Section>
+      )}
     </div>
   )
 }

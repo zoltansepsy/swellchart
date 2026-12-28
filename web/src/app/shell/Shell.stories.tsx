@@ -1,5 +1,6 @@
 import type { ComponentProps } from 'react'
 
+import { LayerList } from '@/features/chart/layers/LayerList'
 import { resetStores } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
 import { seedPlanQueries } from '@/test/planFixtures'
@@ -9,7 +10,6 @@ import preview from '../../../.storybook/preview'
 import { BottomDrawer } from './BottomDrawer'
 import { Inspector } from './Inspector'
 import { MarketPanel } from './MarketPanel'
-import { OverlayToggles } from './OverlayToggles'
 import { DetailSheet, MarketSheet } from './PhoneSheets'
 import { HeaderNav, NavRail, TabBar } from './ScreenNav'
 import { SelectionDetails } from './SelectionDetails'
@@ -112,10 +112,10 @@ export const TimeframesVertical = meta.story({
     </Frame>
   ),
 })
-export const Overlays = meta.story({
+export const Layers = meta.story({
   render: () => (
-    <Frame className="w-40 p-2">
-      <OverlayToggles />
+    <Frame className="w-80 p-2">
+      <LayerList />
     </Frame>
   ),
 })

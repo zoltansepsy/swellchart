@@ -110,7 +110,8 @@ export function ChartScreen() {
   useMoveFocusEnds(
     key,
     timeframe,
-    special || !showMoves || candles.status === 'error' || candles.olderError !== null,
+    special || !showMoves || candles.status === 'error',
+    candles.olderError !== null ? candles.olderErrorAt : 0,
   )
 
   // Replay ends with the instrument it started on, and when this screen goes away.

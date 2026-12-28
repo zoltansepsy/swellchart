@@ -3,6 +3,31 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-28 · Layers menu, left rail, open panels, small screens (#132)
+
+- **Beside an open panel the chart screen is drawn narrower** (rows and chart, not only its labels moved in): the
+  price axis belongs to the chart library and can only be beside a panel if the chart ends there, and the panel
+  would also hide the Layers button. The plan had named `setCoveredRight`; this does its job without a second way
+  to place labels. Where less than 360 px would be left (a narrow tablet with the Copilot), the panel stays over.
+- **Layers is one name and one list**: the market row's menu, a phone's Market sheet, the command list. The rail's
+  “Overlays” is gone, so the rail holds the markets, Market mood and the next release. Toggles are now named after
+  their terms (“CME gaps”, “Fair value gaps”, “Your position”) and “Pivots” is “Swing points”.
+- **The count in “Layers N on”** counts what draws something; the log scale is a setting and is not counted.
+- **Market mood words share one warning** (“Market mood: tense, crowded long”): the same kind of thing, one press,
+  one card behind it.
+- **Small phone panes show six labels**, the nearest first. Your own entry, stop and liquidation, the price and
+  every label with a warning are never folded away. Where such a pane folds a level label, sudden moves are only
+  counted ("+n more labels").
+- **Small grid cells show a short head** and the rest under the pointer. Both a narrow and a low cell count, so the
+  threshold follows the cell and not the window.
+- **A narrow grid cell's pointer box is short** (high, low, pointer) and stands only in the chart pointed at: the
+  full box in all four covered their candles. Open and volume of a candle are read on the single chart.
+- **Zoom presses add up** also when they come faster than the chart draws, and each is one step (the drawn bar
+  width was read one bar too wide, so a press after a redraw went further).
+- **No stray scrollbars:** the hidden news button and the hidden sentences of the rail and the panels stood outside
+  their scroll areas, which gave the chart screen, and on a low window the whole page, a scrollbar with nothing to
+  scroll.
+
 ## 2026-12-28 · Sudden moves on the chart (#140)
 
 - **A mark is a label like any other**, so it cannot lie on a candle or on a level's name. Where the chart is full

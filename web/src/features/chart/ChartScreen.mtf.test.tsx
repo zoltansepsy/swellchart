@@ -13,12 +13,15 @@ import { useUi } from '@/stores/ui'
 
 const candlesHook = vi.hoisted(() => vi.fn())
 const liveHook = vi.hoisted(() => vi.fn())
+/** When a page of older candles last failed; 0: none has. */
+const older = vi.hoisted(() => ({ failedAt: 0 }))
 
 vi.mock('@/features/chart/useCandles', () => ({
   useCandles: (...args: unknown[]) => {
     // A test may name the status of its first render.
     const status = (candlesHook(...args) as string | undefined) ?? 'pending'
-    return { status, olderError: null, refreshRecent: () => undefined }
+    const olderError = older.failedAt ? new Error('older') : null
+    return { status, olderError, olderErrorAt: older.failedAt, refreshRecent: () => undefined }
   },
 }))
 vi.mock('@/features/prices/useLiveCandles', () => ({
@@ -190,6 +193,19 @@ describe('an unfinished "Show on chart"', () => {
     page.unmount()
     await act(async () => {})
     expect(useMoveFocus.getState().move).toBeNull()
+  })
+
+  it('ends when older candles fail while it is open, not for a failure from before', async () => {
+    older.failedAt = Date.now() - 60_000
+    view()
+    await screen.findByRole('group', { name: 'single chart' })
+    await act(async () => {})
+    expect(useMoveFocus.getState().move).not.toBeNull()
+    older.failedAt = Date.now() + 1_000
+    // Any change the screen reads draws it again, with the new state of its candles.
+    act(() => useUi.getState().toggleReleases())
+    expect(useMoveFocus.getState().move).toBeNull()
+    older.failedAt = 0
   })
 
   it('ends when the candles failed to load', async () => {

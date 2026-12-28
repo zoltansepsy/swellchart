@@ -47,6 +47,8 @@ describe('positionLevels', () => {
     ])
     expect(new Set(levels.map((l) => l.group))).toEqual(new Set(['BTCUSDT:0']))
     expect(names(chart())).toEqual(['Your entry', 'Your stop', 'Take profit', 'Liquidation'])
+    // On a small phone too, only a take profit may fold.
+    expect(levels.map((l) => l.stays)).toEqual([true, true, false, true])
   })
 
   it('names partial sizes, merges exits at one shown price', () => {

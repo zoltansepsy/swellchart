@@ -1,8 +1,9 @@
 /** The chart screen of a tablet and a desktop: rows above the chart. Nothing lies over them. */
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 
 import type { DesktopRow, DesktopSlots } from '@/features/chart/bar/rows'
 import { useBannerInset } from '@/features/chart/useBannerInset'
+import { useCoveredRight } from '@/features/chart/useCoveredRight'
 
 /** Each row keeps its room from the start, so that the chart does not jump as they fill. */
 const ROOM: Record<DesktopRow, string> = {
@@ -39,8 +40,11 @@ export function DesktopLayout({
   )
   // The shell's banner about old data stands over the top of the screen: the rows start under it.
   const inset = useBannerInset()
+  const screen = useRef<HTMLDivElement>(null)
+  const covered = useCoveredRight(screen)
   return (
-    <div className="flex size-full flex-col">
+    // Beside an open panel the screen is drawn narrower: rows, price axis and names stay in view.
+    <div ref={screen} className="flex size-full flex-col" style={{ paddingRight: covered }}>
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto" style={{ paddingTop: inset }}>
         {names.map((name) => (
           <div
