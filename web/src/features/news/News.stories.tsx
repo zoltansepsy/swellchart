@@ -3,7 +3,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { NewsPanel } from '@/features/news/NewsPanel'
 import { NewsScreen } from '@/features/news/NewsScreen'
 import type { PriceMoves } from '@/lib/moves'
-import type { NewsFilter } from '@/lib/news'
+import type { NewsFilter, NewsPage } from '@/lib/news'
 import { resetStores } from '@/test/fixtures'
 import {
   busyHeadlines,
@@ -146,13 +146,21 @@ export const PostsOnlyEmpty = meta.story({
   ),
 })
 
-function Moves({ page, path = '/news?tab=moves' }: { page: PriceMoves; path?: string }) {
+function Moves({
+  page,
+  path = '/news?tab=moves',
+  news,
+}: {
+  page: PriceMoves
+  path?: string
+  news?: NewsPage
+}) {
   return (
     <Screen
       path={path}
       seed={(c) => {
         seedMoves(c, page)
-        seedNews(c)
+        seedNews(c, news)
       }}
     />
   )
@@ -189,6 +197,15 @@ export const MovesManyInADay = meta.story({
 
 export const MovesNoneToday = meta.story({
   render: () => <Moves page={movesPage(sampleMoves.slice(3))} />,
+})
+
+export const MovesFastNewsLost = meta.story({
+  render: () => (
+    <Moves
+      page={movesPage()}
+      news={newsPage({ fast_news: { state: 'lost', since: '2026-12-21T14:02:00Z' } })}
+    />
+  ),
 })
 
 export const MoveGone = meta.story({

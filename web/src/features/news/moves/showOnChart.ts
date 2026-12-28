@@ -1,5 +1,6 @@
 import { useNavigate } from 'react-router'
 
+import { useGapNotice } from '@/features/gaps/notice'
 import { useReplay } from '@/features/mtf/replay/replayStore'
 import { useUi } from '@/stores/ui'
 
@@ -15,6 +16,10 @@ export function useShowMarketOnChart(): (instrument: string) => void {
     if (ui.chartLayout !== 'single') ui.setChartLayout('single')
     ui.setInstrument(instrument)
     ui.setTimeframe('15m')
+    // The chart scrolls to a selected gap or plan, and fits a road map: it would not be at its
+    // newest candles. A notice about a gap shown before would stand there too.
+    useUi.setState({ selection: null, roadMapFit: null })
+    useGapNotice.getState().set(null)
     void navigate('/chart')
     // The sheet would cover the chart.
     if (useUi.getState().layoutMode === 'phone') useUi.getState().setDetailSheetOpen(false)

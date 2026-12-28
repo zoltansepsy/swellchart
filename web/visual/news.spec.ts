@@ -36,6 +36,7 @@ const SHOTS: Shot[] = [
   { story: 'news-screen--moves-list', viewports: BOTH, themes: ['dark'] },
   { story: 'news-screen--move-opened', viewports: BOTH, themes: THEMES },
   { story: 'news-screen--move-without-headline', viewports: ['phone'], themes: ['dark'] },
+  { story: 'news-screen--moves-fast-news-lost', viewports: ['phone'], themes: ['dark'] },
   { story: 'news-screen--moves-many-in-a-day', viewports: ['phone'], themes: ['dark'] },
   { story: 'news-screen--moves-none-today', viewports: BOTH, themes: ['dark'] },
   { story: 'news-screen--move-gone', viewports: ['phone'], themes: ['dark'] },

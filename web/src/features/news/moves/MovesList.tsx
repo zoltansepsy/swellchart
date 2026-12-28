@@ -7,6 +7,7 @@ import { QueryStates } from '@/components/QueryStates'
 import { ListSkeleton } from '@/components/Skeletons'
 import { Button } from '@/components/ui/button'
 import { useInstruments } from '@/features/instruments/instruments'
+import { FastNews } from '@/features/news/FastNews'
 import { useMove, type useMoves } from '@/features/news/moves/api'
 import { movesByDay } from '@/features/news/moves/days'
 import { MoveLine } from '@/features/news/moves/MoveLine'
@@ -14,19 +15,28 @@ import { moveWords } from '@/features/news/moves/text'
 import { dayHeading } from '@/features/news/text'
 import { formatClock } from '@/lib/format'
 import type { PriceMove } from '@/lib/moves'
+import type { NewsPage } from '@/lib/news'
 
 const GONE = 'This move is no longer here.'
 
 interface MovesListProps {
   query: ReturnType<typeof useMoves>
+  /** How the fast source is doing, from the headlines' query; absent until that has answered. */
+  fast?: { page: NewsPage; stale: boolean }
   /** The move a link named: null for none, NaN for one that names nothing. */
   linked: number | null
 }
 
-export function MovesList({ query, linked }: MovesListProps) {
+export function MovesList({ query, fast, linked }: MovesListProps) {
   const instruments = useInstruments().data ?? []
   /** What the member opened or closed; the linked move is open until closed. */
   const [choices, setChoices] = useState<Record<number, boolean>>({})
+  // A link opens its move again, also one that was closed before.
+  const [named, setNamed] = useState(linked)
+  if (!Object.is(named, linked)) {
+    setNamed(linked)
+    if (linked !== null) setChoices(({ [linked]: _closed, ...others }) => others)
+  }
   const list = useRef<HTMLDivElement>(null)
   const [announcement, setAnnouncement] = useState('')
   const [focusId, setFocusId] = useState<number | null>(null)
@@ -72,8 +82,11 @@ export function MovesList({ query, linked }: MovesListProps) {
     <div className="flex flex-col gap-3">
       <p className="relative text-xs text-muted-foreground">
         Bitcoin moving far more than usual for the hour <Hint term="sudden-move" bare />. Times are
-        your local time.
+        this device's local time. Telegram messages use the time zone of your alert settings.
       </p>
+      {fast && (
+        <FastNews fast={fast.page.fast_news} now={new Date(fast.page.as_of)} stale={fast.stale} />
+      )}
       <QueryStates
         query={query}
         label="sudden moves"
@@ -87,9 +100,11 @@ export function MovesList({ query, linked }: MovesListProps) {
           const moves = data.pages.flatMap((p) => p.moves)
           const days = movesByDay(moves, now)
           const last = moves[0]
+          // Offline a query pauses instead of failing.
+          const stale = query.isRefetchError || query.isPaused
           return (
             <div ref={list} className="flex flex-col gap-3">
-              {query.isRefetchError && (
+              {stale && (
                 <p role="status" className="text-xs text-muted-foreground">
                   Could not refresh. Shown as read at {formatClock(first.as_of, new Date())}.
                 </p>
@@ -114,7 +129,7 @@ export function MovesList({ query, linked }: MovesListProps) {
               )}
               {days[0]?.day !== 'Today' && (
                 <div className="rounded-lg border">
-                  <EmptyState icon={Activity} compact title="No sudden move today">
+                  <EmptyState icon={Activity} compact title="No sudden move found today">
                     {last
                       ? `The last one: ${dayHeading(last.ended_at, now)} ${formatClock(
                           last.ended_at,

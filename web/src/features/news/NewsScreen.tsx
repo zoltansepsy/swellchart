@@ -32,6 +32,9 @@ export function NewsScreen({
 }) {
   const [filter, setFilter] = useState(initialFilter)
   const query = useNews(filter, SCREEN_LIMIT)
+  // Held here, so that open folds are still open after a look at the other tab.
+  const kept = useState<Set<number>>(new Set())
+  const newest = query.data?.pages[0]
   const inspectorOpen = useUi((s) => s.inspectorOpen)
   const phone = useLayout().mode === 'phone'
   const [params, setParams] = useSearchParams()
@@ -66,7 +69,8 @@ export function NewsScreen({
           }
           className="gap-4"
         >
-          <TabsList className="w-full group-data-horizontal/tabs:pointer-coarse:h-11 sm:w-fit">
+          {/* 48 px on touch: each tab inside is then more than 40. */}
+          <TabsList className="w-full group-data-horizontal/tabs:pointer-coarse:h-12 sm:w-fit">
             <TabsTrigger value="headlines">Headlines</TabsTrigger>
             <TabsTrigger value="moves">Sudden moves{today ? ` · ${today} today` : ''}</TabsTrigger>
           </TabsList>
@@ -84,10 +88,15 @@ export function NewsScreen({
               onShowAll={() => setFilter(ALL)}
               openId={openId}
               older
+              kept={kept}
             />
           </TabsContent>
           <TabsContent value="moves">
-            <MovesList query={moves} linked={move === null ? null : Number(move)} />
+            <MovesList
+              query={moves}
+              fast={newest && { page: newest, stale: query.isRefetchError || query.isPaused }}
+              linked={move === null ? null : Number(move)}
+            />
           </TabsContent>
         </Tabs>
       </div>

@@ -1,5 +1,5 @@
 import { ChevronRight, Loader2, Newspaper } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 
 import { EmptyState } from '@/components/EmptyState'
 import { ErrorState } from '@/components/ErrorState'
@@ -99,11 +99,15 @@ interface NewsListProps {
   /** The entry shown expanded, for stories. */
   openId?: number
   compact?: boolean
+  /** The rows kept in sight, held by a parent that outlives the list (a tab is left and back). */
+  kept?: [Set<number>, Dispatch<SetStateAction<Set<number>>>]
 }
 
-export function NewsList({ query, filter, onShowAll, older, openId, compact }: NewsListProps) {
+export function NewsList(props: NewsListProps) {
+  const { query, filter, onShowAll, older, openId, compact, kept } = props
   const filtered = filtersOn(filter)
-  const [opened, setOpened] = useState<Set<number>>(new Set())
+  const own = useState<Set<number>>(new Set())
+  const [opened, setOpened] = kept ?? own
   const list = useRef<HTMLDivElement>(null)
   /** What the last "Load older" brought, for those who do not see it arrive. */
   const [announcement, setAnnouncement] = useState('')

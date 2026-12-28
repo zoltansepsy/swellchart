@@ -204,3 +204,11 @@ test('a drag or a pinch opens nothing', async ({ page }) => {
   await details(page)
   await expect(opened).toHaveText('gap:7')
 })
+
+test('the tabs of the News screen are tall enough for a finger', async ({ page }) => {
+  await openStory(page, 'news-screen--default')
+  for (const name of [/^Headlines$/, /^Sudden moves/]) {
+    const box = await page.getByRole('tab', { name }).boundingBox()
+    expect(box!.height).toBeGreaterThanOrEqual(40)
+  }
+})

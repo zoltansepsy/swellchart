@@ -143,14 +143,19 @@ function MoveBody({
         {m.headlines.length > 0 ? NOT_THE_CAUSE : CONTEXT}
       </p>
       {instrument && (
-        <Button
-          variant="outline"
-          size="sm"
-          className="self-start pointer-coarse:h-10"
-          onClick={() => showOnChart(instrument.key)}
-        >
-          Show on chart
-        </Button>
+        <div className="flex flex-col items-start gap-1">
+          <Button
+            variant="outline"
+            size="sm"
+            className="pointer-coarse:h-10"
+            onClick={() => showOnChart(instrument.key)}
+          >
+            Show on chart
+          </Button>
+          <p className="text-xs text-muted-foreground">
+            Opens the 15-minute chart at its newest candles, not at the time of the move.
+          </p>
+        </div>
       )}
     </div>
   )

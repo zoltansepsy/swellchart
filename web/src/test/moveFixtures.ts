@@ -81,7 +81,12 @@ export const sampleMoves: PriceMove[] = [
     tree_connected: null,
     headlines: [moveHeadline(4, { name: 'CoinDesk', source: 'coindesk' })],
   }),
-  move(4, '2026-12-19T18:40:00Z', { direction: 'up', size: 0.014, to_price: 115_414.6 }),
+  move(4, '2026-12-19T18:40:00Z', {
+    direction: 'up',
+    size: 0.014,
+    to_price: 115_414.6,
+    tree_connected: null,
+  }),
 ]
 
 export function movesPage(moves: PriceMove[] = sampleMoves, more = false): PriceMoves {

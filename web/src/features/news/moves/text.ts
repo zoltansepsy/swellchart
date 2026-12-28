@@ -38,7 +38,12 @@ export function movePrice(value: number, instrument: Instrument | undefined): st
 
 export function headlineCount(m: PriceMove): string {
   const n = m.headlines.length + m.headlines_left_out
-  if (n === 0) return 'no headline found'
+  if (n === 0) {
+    // A break may not look like quiet news.
+    if (m.tree_connected === true) return 'no headline found'
+    const why = m.tree_connected === false ? 'not connected the whole time' : 'not in use'
+    return `no headline found, fast news ${why}`
+  }
   return `${n} ${n === 1 ? 'headline' : 'headlines'}`
 }
 

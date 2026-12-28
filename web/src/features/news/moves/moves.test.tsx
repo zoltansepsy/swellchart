@@ -1,5 +1,7 @@
-import { render, screen, within } from '@testing-library/react'
+import { onlineManager } from '@tanstack/react-query'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { Link } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { MOVES_LIMIT } from '@/features/news/moves/api'
@@ -13,11 +15,12 @@ import {
   NOT_THE_CAUSE,
 } from '@/features/news/moves/text'
 import { NewsScreen } from '@/features/news/NewsScreen'
+import { useGapNotice } from '@/features/gaps/notice'
 import { useUi } from '@/stores/ui'
 import { fakeApi } from '@/test/fakeApi'
 import { resetStores } from '@/test/fixtures'
 import { move, movesPage, sampleMoves, seedMoves } from '@/test/moveFixtures'
-import { newsPage, seedNews } from '@/test/newsFixtures'
+import { busyHeadlines, newsPage, seedNews } from '@/test/newsFixtures'
 import { Providers } from '@/test/Providers'
 
 vi.mock('@/lib/supabase', () => ({
@@ -25,17 +28,23 @@ vi.mock('@/lib/supabase', () => ({
 }))
 
 beforeEach(resetStores)
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+  onlineManager.setOnline(true)
+})
 
-function show(path = '/news?tab=moves', page = movesPage()) {
+function show(path = '/news?tab=moves', page = movesPage(), news = newsPage()) {
   return render(
     <Providers
       path={path}
       seed={(c) => {
         seedMoves(c, page)
-        seedNews(c, newsPage())
+        seedNews(c, news)
       }}
     >
+      <Link to="/news?move=6">link to 6</Link>
+      <Link to="/news?move=7">link to 7</Link>
       <NewsScreen />
     </Providers>,
   )
@@ -59,7 +68,7 @@ describe('Sudden moves', () => {
   it('has no number on the tab, and says so, on a day with none', () => {
     show(undefined, movesPage([move(4, '2026-12-19T18:40:00Z', { direction: 'up', size: 0.014 })]))
     expect(screen.getByRole('tab', { name: 'Sudden moves' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'No sudden move today' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'No sudden move found today' })).toBeInTheDocument()
     expect(screen.getByText(/^The last one: Sat 19 Dec \d\d:40, rose 1\.4% in 5 minutes\.$/))
     expect(lines()).toHaveLength(1)
   })
@@ -171,5 +180,57 @@ describe('Sudden moves', () => {
     expect(todayCount([after], now, true)).toBe('1+')
     // It began the day before: the start says which.
     expect(moveSpan(after)).toBe('21 Dec 23:55–00:00')
+  })
+
+  it('says on this tab too that fast news is broken, and on the closed lines', () => {
+    const lost = { state: 'lost', since: '2026-12-21T14:02:00Z' } as const
+    show(undefined, undefined, newsPage({ fast_news: lost }))
+    expect(screen.getByText(/connection lost since/)).toBeInTheDocument()
+    expect(lines()[1]).toHaveTextContent(
+      'no headline found, fast news not connected the whole time',
+    )
+    expect(lines()[3]).toHaveTextContent('no headline found, fast news not in use')
+  })
+
+  it('claims neither a connection nor a fresh list once offline', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    fakeApi({})
+    const connected = { state: 'connected', since: '2026-12-21T09:00:00Z' } as const
+    show(undefined, undefined, newsPage({ fast_news: connected }))
+    expect(screen.getByText(/connected\. Posts arrive/)).toBeInTheDocument()
+    act(() => onlineManager.setOnline(false))
+    await act(() => vi.advanceTimersByTimeAsync(61_000))
+    expect(screen.queryByText(/connected\. Posts arrive/)).toBeNull()
+    expect(screen.getByText(/^Could not refresh\. Shown as read at/)).toBeInTheDocument()
+  })
+
+  it('opens a linked move again after it was closed', async () => {
+    show('/news?move=6')
+    await userEvent.click(lines()[1]!)
+    expect(lines()[1]).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(screen.getByRole('link', { name: 'link to 7' }))
+    await userEvent.click(screen.getByRole('link', { name: 'link to 6' }))
+    expect(lines()[1]).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('leaves nothing on the chart that would move it from its newest candles', async () => {
+    useGapNotice.getState().set('Showing 1d: an invented notice.')
+    useUi.setState({ instrument: 'BTCUSDT@bybit-perp', selection: { kind: 'gap', id: '1' } })
+    show('/news?move=7')
+    expect(screen.getByText(/at its newest candles, not at the time of the move/)).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: 'Show on chart' }))
+    expect(useUi.getState().selection).toBeNull()
+    expect(useGapNotice.getState().text).toBeNull()
+  })
+
+  it('keeps folds of the headlines open over a look at the moves', async () => {
+    show('/news', undefined, newsPage({ headlines: busyHeadlines }))
+    await userEvent.click(screen.getByRole('button', { name: /more posts/ }))
+    await userEvent.click(screen.getByRole('tab', { name: /Sudden/ }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Headlines' }))
+    expect(screen.getByRole('button', { name: /more posts/ })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    )
   })
 })
