@@ -30,8 +30,14 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Four figures in view, five under "All figures"** (open for now). The Simple view will close that fold.
 - **Candle lengths read "1 day", "1 week"** on these screens, and "relative likelihood" is "share of the
   ranking".
-- **Charts name their axes at 12 px.** Where the points of the reliability chart stand too close for "214
-  cases", the number is left to the table under the chart.
+- **Charts name their axes at 12 px.** The reliability chart writes the plain number of cases at each
+  point and its caption says so. Where the points stand too close, the numbers are only in the table.
+- **"Share won" says what the backend counts:** a trade that reached target 1 before the stop, which
+  after costs can rarely still end with a small loss. Average win and loss follow the same split.
+- **The plans table has short heads** and names the unit once above it. The full names are still read
+  out, stand in the hints and on the phone cards.
+- **A cancelled road map calls its open stages "Not done".** An old analysis is noted on the fold of the
+  app's counts, where folding cannot hide it.
 - **The road maps empty state changed too,** though the screen's file is not in the plan's list: it is where
   a road map screen says the next step.
 

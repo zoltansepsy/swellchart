@@ -68,10 +68,31 @@ describe('what the engine says next to the active stage', () => {
     serve(agreements.disagreeing)
     const engine = await details()
 
-    expect(await within(engine).findByText(/1 week candles/)).toBeInTheDocument()
+    expect((await within(engine).findAllByText(/1 week candles/)).length).toBeGreaterThan(0)
     expect(within(engine).getAllByText(/None of 5 counts agree/)).toHaveLength(2)
-    expect(within(engine).getByText(/Analysis from .*may be out of date/)).toBeInTheDocument()
+    // Folded away or not, an old analysis says so.
+    const old = () => within(engine).getByText(/1 week candles: analysis from .*may be out of date/)
+    expect(old()).toBeVisible()
+    const toggle = within(engine).getByRole('button', { name: /^What the app’s counts say/ })
+    await userEvent.click(toggle)
+    expect(within(engine).queryByText(/None of 5 counts agree/)).not.toBeInTheDocument()
+    expect(old()).toBeVisible()
+    // The choice is remembered: put it back for the tests that follow.
+    await userEvent.click(toggle)
     expect(within(engine).getByText(/stops short of the zone/)).toBeInTheDocument()
+  })
+
+  it('names the count of rank 1 the same when it agrees', async () => {
+    const [first] = agreements.agreeing.timeframes
+    const top = { ...first!.agreeing[0]!, rank: 1 }
+    serve({
+      ...agreements.agreeing,
+      timeframes: [{ ...first!, agreeing: [top], leading: null }],
+    })
+    const engine = await details()
+
+    expect(await within(engine).findByText(/Main count \(ranked 1\)/)).toBeInTheDocument()
+    expect(within(engine).queryByText(/Count ranked 1/)).not.toBeInTheDocument()
   })
 
   it('says when a timeframe has no counts', async () => {
@@ -172,6 +193,9 @@ describe('what the engine says next to the active stage', () => {
     const form = screen.getByRole('form')
     const measure = () => within(form).getByRole('button', { name: 'What is in this zone?' })
     expect(measure()).toBeDisabled()
+    expect(
+      within(form).getByText('Needs a valid price. With two, the lower one goes first.'),
+    ).toBeInTheDocument()
 
     await userEvent.type(within(form).getByLabelText('From price'), '31000')
     await userEvent.type(within(form).getByLabelText('To price'), '33000')

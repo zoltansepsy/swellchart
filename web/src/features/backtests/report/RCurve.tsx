@@ -22,7 +22,7 @@ import { useCurveTrades } from '@/features/backtests/api'
 import { buildCurve, byYear, type CurveFilter } from '@/features/backtests/report/curve'
 import { RCurveChart } from '@/features/backtests/report/RCurveChart'
 import { TIMEFRAME_ORDER } from '@/features/backtests/startForm'
-import { candleName } from '@/features/backtests/words'
+import { candleName, TIMES_RISK } from '@/features/backtests/words'
 import { label } from '@/features/help/terms'
 import { rText, type BacktestReport } from '@/lib/backtests'
 import { TEST_START } from '@/lib/calibration'
@@ -110,8 +110,9 @@ export function RCurve({ runId, report }: { runId: number; report: BacktestRepor
         />
       ) : !points.length ? (
         <p className="text-sm text-muted-foreground">
-          No closed trades, so there is no curve. Test a longer range, or look at your plan filters
-          in Settings.
+          {filter.setup === 'all' && filter.timeframe === 'all'
+            ? 'No closed trades, so there is no curve. Test a longer range, or look at your plan filters in Settings.'
+            : 'No closed trades for this choice. Choose “All” to see the others.'}
         </p>
       ) : (
         <>
@@ -139,10 +140,10 @@ export function RCurve({ runId, report }: { runId: number; report: BacktestRepor
                   Closed trades
                 </TableHead>
                 <TableHead scope="col" className="text-right whitespace-normal">
-                  Result in year, × risk
+                  Result in year, {TIMES_RISK}
                 </TableHead>
                 <TableHead scope="col" className="text-right whitespace-normal">
-                  Running total, × risk
+                  Running total, {TIMES_RISK}
                 </TableHead>
               </TableRow>
             </TableHeader>

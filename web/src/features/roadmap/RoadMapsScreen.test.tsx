@@ -339,6 +339,32 @@ describe('RoadMapsScreen', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it('calls no stage of a cancelled road map running or still to come', () => {
+    const [first, ...rest] = roadMaps.cancelled.stages
+    const cancelled: RoadMap = {
+      ...roadMaps.cancelled,
+      stages: [{ ...first!, done_at: '2026-09-14T10:00:00Z', done_by: 'manual' }, ...rest],
+    }
+    show([cancelled])
+    const list = screen.getByRole('list', { name: 'Stages' })
+    expect(within(list).getAllByText(/Not done\./)).toHaveLength(3)
+    expect(list).toHaveTextContent('Planned: Jan–Mar 2027. Done by hand.')
+    expect(list).not.toHaveTextContent(/still to come|running now/i)
+  })
+
+  it('writes each stage’s planned dates and state as sentences', () => {
+    show([roadMaps.waiting])
+    const list = screen.getByRole('list', { name: 'Stages' })
+    expect(list).toHaveTextContent('Planned: Jan–Mar 2027. Running now.')
+    expect(list).toHaveTextContent('Still to come.')
+  })
+
+  it('gives both cancel prices their hint', async () => {
+    show([])
+    await userEvent.click(button('New road map'))
+    expect(screen.getAllByRole('button', { name: /What is .*Cancel/i })).toHaveLength(2)
+  })
+
   it('follows again with every stage done when none is left to follow', async () => {
     const [first] = roadMaps.second.stages
     const cancelled: RoadMap = { ...roadMaps.cancelled, stages: [first!] }

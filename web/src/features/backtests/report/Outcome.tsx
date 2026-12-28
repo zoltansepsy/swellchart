@@ -16,12 +16,12 @@ import { label } from '@/features/help/terms'
 const TEXT: Record<CalibrationBasis, { about: string; xLabel: string }> = {
   counts: {
     about:
-      'How often wave counts that were first shown with a share of the ranking reached their first target before price broke the count.',
+      'How often wave counts reached target 1 before price broke them, by the share of the ranking they had when first shown.',
     xLabel: 'Share of the ranking when first shown',
   },
   plans: {
     about:
-      'How often plans made with a share of the ranking reached the first target before the stop.',
+      'How often plans reached target 1 before the stop, by the share of the ranking they had when made.',
     xLabel: 'Share of the ranking when made',
   },
 }

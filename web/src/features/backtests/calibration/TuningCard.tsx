@@ -9,6 +9,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { brierText, weightsVerdict } from '@/features/backtests/calibration/texts'
+import { TIMES_RISK } from '@/features/backtests/words'
 import { WeightsTable } from '@/features/backtests/calibration/WeightsTable'
 import { rText } from '@/lib/backtests'
 import type { PlanEffect, Tuning } from '@/lib/calibration'
@@ -98,8 +99,8 @@ export function TuningCard({ tuning }: { tuning: Tuning }) {
                 </TableBody>
               </Table>
               <p className="text-xs text-muted-foreground">
-                Result: per plan made, in times the risk (× risk). Only plans the new weights would
-                drop are taken out. Plans they would add are unknown.
+                Result: per plan made, in times the risk ({TIMES_RISK}). Only plans the new weights
+                would drop are taken out. Plans they would add are unknown.
               </p>
             </>
           )}

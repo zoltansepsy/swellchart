@@ -1,5 +1,6 @@
 import { Fact, FactGrid } from '@/components/Fact'
 import { Fold } from '@/components/Fold'
+import { TIMES_RISK } from '@/features/backtests/words'
 import { formatShare, formatUsd } from '@/features/plans/format'
 import {
   countText,
@@ -22,7 +23,8 @@ export function KeyFigures({ report }: { report: BacktestReport }) {
         Key figures
       </h2>
       <p className="text-sm text-muted-foreground">
-        What these rules would have done in the past. “× risk” means times what a trade risked.
+        What these rules would have done in the past. It does not say what comes next. “{TIMES_RISK}
+        ” means times what a trade risked.
       </p>
       <FactGrid>
         <Fact
@@ -36,28 +38,37 @@ export function KeyFigures({ report }: { report: BacktestReport }) {
           value={shareText(s.win_rate)}
           note={`of ${trades}${closed && s.closed < FEW ? ' (few)' : ''}`}
         />
-        <Fact term="average-result" value={rText(s.avg_r)} note={`× risk, ${trades}`} />
+        <Fact term="average-result" value={rText(s.avg_r)} note={`${TIMES_RISK}, ${trades}`} />
         <Fact
           term="worst-drop"
           value={closed ? rText(-s.max_drawdown_r) : '—'}
-          note="× risk, of the running total"
+          note={`${TIMES_RISK}, of the running total`}
         />
       </FactGrid>
-      <Fold id="backtest-figures" title="All figures" summary={`total ${total} × risk`} pro="open">
+      <Fold
+        id="backtest-figures"
+        title="All figures"
+        summary={`total ${total} ${TIMES_RISK}`}
+        pro="open"
+      >
         <FactGrid>
-          <Fact term="result-per-plan" value={rText(s.expectancy_r)} note="× risk, per plan made" />
-          <Fact term="r" label="Total result" value={total} note={`× risk, ${trades}`} />
+          <Fact
+            term="result-per-plan"
+            value={rText(s.expectancy_r)}
+            note={`${TIMES_RISK}, per plan made`}
+          />
+          <Fact term="r" label="Total result" value={total} note={`${TIMES_RISK}, ${trades}`} />
           <Fact
             term="r"
             label="Average win"
             value={rText(s.avg_win_r)}
-            note={`× risk, ${countText(s.wins, 'win')}`}
+            note={`${TIMES_RISK}, ${s.wins.toLocaleString('en-US')} reached target 1`}
           />
           <Fact
             term="r"
             label="Average loss"
             value={rText(s.avg_loss_r)}
-            note={`× risk, ${countText(s.losses, 'loss', 'losses')}`}
+            note={`${TIMES_RISK}, ${s.losses.toLocaleString('en-US')} hit the stop`}
           />
           <Fact
             term="time-in-trade"

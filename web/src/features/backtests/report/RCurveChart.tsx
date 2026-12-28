@@ -13,6 +13,7 @@ import {
   thinOut,
   type CurvePoint,
 } from '@/features/backtests/report/curve'
+import { TIMES_RISK } from '@/features/backtests/words'
 import { dayText, rText, countText } from '@/lib/backtests'
 import { TEST_START } from '@/lib/calibration'
 
@@ -254,7 +255,7 @@ export function RCurveChart({ points, start, end, missingMonths, height }: RCurv
                   fontSize={12}
                   className="fill-muted-foreground"
                 >
-                  Total, × risk
+                  Total, {TIMES_RISK}
                 </text>
                 <text
                   x={inner.w / 2}

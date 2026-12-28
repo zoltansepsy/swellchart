@@ -204,7 +204,7 @@ export function RoadMapForm({
         <Field
           label="Stage is done after price turns back (%)"
           problem={problems.reversal}
-          help="With 20, a stage ends once price has moved 20% back from its low or high."
+          help="With 20, a stage is done once price has reached its zone, turned back 20% from the low or high, and left the zone."
         >
           {(props) => (
             <Input
@@ -283,7 +283,12 @@ export function RoadMapForm({
                 direction === 'up' ? fallback : undefined,
                 'road-map-cancel',
               )}
-              {text('cancelAbove', 'Cancel above', direction === 'down' ? fallback : undefined)}
+              {text(
+                'cancelAbove',
+                'Cancel above',
+                direction === 'down' ? fallback : undefined,
+                'road-map-cancel',
+              )}
             </div>
             <ZoneMeasure zone={zone && { instrument: draft.instrument, ...zone }} />
             {i === 0 && !stage.cancelBelow && !stage.cancelAbove && (

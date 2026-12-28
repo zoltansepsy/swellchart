@@ -763,7 +763,7 @@ The backtester replays history bar by bar with no look-ahead, so a user can see 
 
 ### Metrics
 
-Per setup type and per confidence bucket: number of plans per month, win rate, average R, expectancy, maximum drawdown in R, time in trade. Per scenario: share invalidated, share reaching the first target before invalidation.
+Per setup type and per confidence bucket: number of plans per month, share won (of the closed trades, those that reached target 1 before the stop), average result (per closed trade), result per plan, average win (trades that reached target 1) and average loss (trades that hit the stop), worst drop, time in trade. Per scenario: share invalidated, share reaching the first target before invalidation.
 
 On screen every figure carries its name in plain words (share won, result per plan, average result, worst drop). Results are shown in times the risk ("× risk") and a rate always has its number of cases ("214 cases", "few" below 30). The report says what would have happened in the past with these rules and after which costs, never what will happen. Four figures stand in view (plans made, share won, average result, worst drop); the rest are under "All figures".
 

@@ -112,7 +112,9 @@ export function ZoneMeasure({ zone }: { zone: Zone | null }) {
         What is in this zone?
       </Button>
       {zone === null && (
-        <p className="text-xs text-muted-foreground">Type a price for the zone first.</p>
+        <p className="text-xs text-muted-foreground">
+          Needs a valid price. With two, the lower one goes first.
+        </p>
       )}
       {open && <ZoneResult zone={zone!} />}
     </div>

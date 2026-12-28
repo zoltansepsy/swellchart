@@ -10,8 +10,6 @@ import { countText, FEW, shareText } from '@/lib/backtests'
 import type { Bin, CurveBlock } from '@/lib/calibration'
 
 const MARGIN = { top: 16, right: 16, bottom: 44, left: 60 }
-/** Room a point's number of cases needs, on each side of the point. */
-const LABEL_ROOM = 36
 const percent = (v: number) => `${Math.round(v * 100)}%`
 const TICKS = [0, 0.25, 0.5, 0.75, 1]
 
@@ -58,6 +56,8 @@ export function ReliabilityChart({ title, bins, blocks, xLabel }: ReliabilityCha
   const gap = bins.slice(1).reduce((least, b, i) => {
     return Math.min(least, x(b.mean_confidence) - x(bins[i]!.mean_confidence))
   }, Infinity)
+  // Where the points stand too close, the numbers are only in the table below.
+  const numbered = bins.length === 1 || gap >= 22
   const desc = bins
     .map(
       (b) =>
@@ -155,18 +155,18 @@ export function ReliabilityChart({ title, bins, blocks, xLabel }: ReliabilityCha
                       r={r}
                       className={few ? 'fill-background' : 'fill-foreground'}
                     />
-                    {(bins.length === 1 || gap >= 2 * LABEL_ROOM) && (
+                    {numbered && (
+                      // Named by the caption; the check for lone numbers reads only the mark.
                       <text
+                        data-axis
                         x={cx}
                         y={Math.max(0, y(b.ci_high) - 4)}
-                        textAnchor={
-                          cx < LABEL_ROOM ? 'start' : cx > inner.w - LABEL_ROOM ? 'end' : 'middle'
-                        }
+                        textAnchor="middle"
                         fontSize={12}
                         stroke="none"
                         className="fill-muted-foreground"
                       >
-                        {countText(b.n, 'case')}
+                        {b.n.toLocaleString('en-US')}
                       </text>
                     )}
                   </g>
@@ -179,6 +179,7 @@ export function ReliabilityChart({ title, bins, blocks, xLabel }: ReliabilityCha
       <figcaption className="text-xs text-muted-foreground">
         Points: what happened in each group of the ranking, hollow below {FEW} cases, with a 95%
         interval. {blocks ? 'Solid line: the curve. ' : ''}Dashed line: both equal.
+        {numbered && ' The number at a point is its number of cases.'}
       </figcaption>
       <details className="text-sm">
         <summary className="cursor-pointer rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50">

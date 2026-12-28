@@ -106,7 +106,7 @@ function Active({ map }: { map: RoadMap }) {
         Stage {stage.number} of {map.stages.length}: {headingText(stage)} <Hint term="stage" bare />
       </p>
       <p className="flex flex-wrap gap-x-4 text-sm text-muted-foreground">
-        {window && <span>Dates: {window}</span>}
+        {window && <span>Planned: {window}</span>}
         {late && <span>Timing: {late}</span>}
         {distance !== null && (
           <span>{distance === 0 ? distanceText(0) : `Zone: ${distanceText(distance)}`}</span>
@@ -135,10 +135,12 @@ function Stages({ map }: { map: RoadMap }) {
         const done = stage.done_at !== null
         const active = map.active?.number === stage.number
         const state = done
-          ? `done${stage.done_by === 'manual' ? ' by hand' : ''}`
-          : active
-            ? 'running now'
-            : 'still to come'
+          ? `Done${stage.done_by === 'manual' ? ' by hand' : ''}.`
+          : map.status === 'cancelled'
+            ? 'Not done.'
+            : active
+              ? 'Running now.'
+              : 'Still to come.'
         const Icon = done ? Check : active ? CircleDot : Circle
         const window = windowText(stage.window_from, stage.window_to)
         return (
@@ -147,7 +149,8 @@ function Stages({ map }: { map: RoadMap }) {
             <span className="price">
               Stage {stage.number}: {arrow(stage.direction)} {headingText(stage)}
               <span className="block text-muted-foreground">
-                {[window, state].filter(Boolean).join(', ')}
+                {window && `Planned: ${window}. `}
+                {state}
               </span>
             </span>
           </li>

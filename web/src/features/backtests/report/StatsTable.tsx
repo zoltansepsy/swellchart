@@ -16,6 +16,8 @@ import type { TermKey } from '@/features/help/terms'
 export interface Column<T> {
   key: string
   header: string
+  /** The head in the table, where room is short; `header` is then read out and on the cards. */
+  short?: string
   /** For a head that is a special word: adds its hint. */
   term?: TermKey
   cell: (data: T) => ReactNode
@@ -37,11 +39,19 @@ interface StatsTableProps<T> {
   head: string
 }
 
-function Head({ term, header }: { term?: TermKey; header: string }) {
-  if (!term) return header
+function Head({ term, header, short }: { term?: TermKey; header: string; short?: string }) {
+  const shown = short ? (
+    <>
+      <span aria-hidden>{short}</span>
+      <span className="sr-only">{header}</span>
+    </>
+  ) : (
+    header
+  )
+  if (!term) return shown
   return (
     <Hint term={term} name={header} flow>
-      {header}
+      {shown}
     </Hint>
   )
 }
@@ -61,7 +71,7 @@ function Disclosure({
       type="button"
       aria-expanded={open}
       onClick={onToggle}
-      className="flex min-w-32 items-center gap-1 rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      className="flex min-w-20 items-center lg:min-w-32 gap-1 rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
     >
       <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       {label}
@@ -128,7 +138,7 @@ export function StatsTable<T>({ caption, columns, rows, head }: StatsTableProps<
 
   const cells = (row: Row<T>) =>
     columns.map((c) => (
-      <TableCell key={c.key} className="price text-right align-top">
+      <TableCell key={c.key} className="price px-1 text-right align-top last:pr-2">
         {c.cell(row.data)}
       </TableCell>
     ))
@@ -144,9 +154,9 @@ export function StatsTable<T>({ caption, columns, rows, head }: StatsTableProps<
             <TableHead
               key={c.key}
               scope="col"
-              className="relative px-1.5 text-right whitespace-normal"
+              className="relative px-1 text-right whitespace-normal last:pr-2"
             >
-              <Head term={c.term} header={c.header} />
+              <Head term={c.term} header={c.header} short={c.short} />
             </TableHead>
           ))}
         </TableRow>

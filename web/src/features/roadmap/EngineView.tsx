@@ -12,11 +12,11 @@ import { likelihoodText, patternName } from '@/features/scenarios/format'
 import { formatClock } from '@/lib/format'
 import type { ActiveStage, Agreement, EngineCount, RoadMap, TimeframeView } from '@/lib/roadMaps'
 
-function Count({ count, leading }: { count: EngineCount; leading?: boolean }) {
+function Count({ count }: { count: EngineCount }) {
   return (
     <li className="text-sm">
       <span className="price">
-        {leading ? `Main count (ranked ${count.rank})` : `Count ranked ${count.rank}`}:{' '}
+        {count.rank === 1 ? 'Main count (ranked 1)' : `Count ranked ${count.rank}`}:{' '}
         {patternName(count.pattern)} {count.direction}, {count.position}. {label('ranking')}:{' '}
         {likelihoodText(count.relative_confidence)}.
       </span>
@@ -37,17 +37,12 @@ function Timeframe({ view }: { view: TimeframeView }) {
         <span className="font-medium">{CANDLE_LENGTHS[view.timeframe]} candles:</span>{' '}
         {timeframeText(view)}
       </p>
-      {view.stale && view.as_of && (
-        <p className="text-sm text-muted-foreground">
-          Analysis from {formatClock(view.as_of)}: may be out of date.
-        </p>
-      )}
       {(view.agreeing.length > 0 || view.leading) && (
         <ul className="flex flex-col gap-1.5 border-l pl-3">
           {view.agreeing.map((count) => (
             <Count key={count.scenario_id} count={count} />
           ))}
-          {view.leading && <Count count={view.leading} leading />}
+          {view.leading && <Count count={view.leading} />}
         </ul>
       )}
     </li>
@@ -97,9 +92,24 @@ export function EngineView({ map, active }: { map: RoadMap; active: ActiveStage 
   // The worker can move the map on between the two requests: the list catches up.
   const found = query.data
   const behind = found !== undefined && found.stage?.number !== active.number
+  const old = (behind ? [] : (found?.timeframes ?? [])).filter((view) => view.stale && view.as_of)
   return (
     <section aria-label="Engine" className="flex flex-col gap-2">
-      <Fold id="road-map-counts" title="What the app’s counts say" term="wave-count" pro="open">
+      <Fold
+        id="road-map-counts"
+        title="What the app’s counts say"
+        term="wave-count"
+        pro="open"
+        warning={
+          old.length > 0 &&
+          old.map((view) => (
+            <p key={view.timeframe} className="text-sm text-warning">
+              {CANDLE_LENGTHS[view.timeframe]} candles: analysis from {formatClock(view.as_of!)},
+              may be out of date.
+            </p>
+          ))
+        }
+      >
         <div className="flex flex-col gap-2">
           {found && !behind ? (
             <Counts found={found} />

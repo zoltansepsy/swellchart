@@ -49,8 +49,9 @@ export function FitOnRun({ run }: { run: BacktestSummary }) {
       ) : (
         <>
           <p className="text-sm text-muted-foreground">
-            Fits how often each share of the ranking reached its target on this run, and tests it on
-            2025 on. It takes minutes, changes nothing by itself, and waits while a backtest runs.
+            Works out how often counts and plans with a similar share of the ranking reached target
+            1 in this run, and tests that on 2025 on. It takes minutes, changes nothing by itself,
+            and waits while a backtest runs.
           </p>
           <div className="flex items-center gap-2">
             <Switch id={switchId} checked={tune} onCheckedChange={setTune} />

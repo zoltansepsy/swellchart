@@ -4,6 +4,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { label as termLabel } from '@/features/help/terms'
 import { bucketRows, PLAN_COLUMNS, timeframeRows } from '@/features/backtests/report/columns'
 import { StatsTable, type Row } from '@/features/backtests/report/StatsTable'
+import { TIMES_RISK } from '@/features/backtests/words'
 import type { PlanGroups, PlanStats } from '@/lib/backtests'
 import { SETUP_NAMES, type SetupType } from '@/lib/plans'
 
@@ -72,6 +73,9 @@ export function PlanTables({ plans }: { plans: PlanGroups }) {
           ['timeframe', termLabel('timeframe')],
         ]}
       />
+      <p className="text-xs text-muted-foreground">
+        Results in {TIMES_RISK} (times what a trade risked): 2 means twice that was won.
+      </p>
       <StatsTable
         caption="Plans by group"
         head={termLabel(by === 'setup' ? 'setup' : by === 'likelihood' ? 'ranking' : 'timeframe')}
@@ -79,10 +83,10 @@ export function PlanTables({ plans }: { plans: PlanGroups }) {
         rows={[{ id: 'all', label: 'All plans', data: plans.all }, ...rows(plans, by)]}
       />
       <p className="text-xs text-muted-foreground">
-        Results are in times the risk (× risk): 2 means twice what the trade risked was won. Share
-        won: of the closed trades, those that ended in profit. Result per plan: a plan that never
-        filled counts as 0, open and unknown ones are left out. Worst drop: the largest fall of the
-        running total, in the order trades closed. “few”: fewer than 30 cases.
+        Share won: of the closed trades, those that reached target 1 before the stop. Win / loss:
+        the average result of those, and of the trades that hit the stop. Result per plan: a plan
+        that never filled counts as 0, open and unknown ones are left out. Worst drop: the largest
+        fall of the running total, in the order trades closed. “few”: fewer than 30 cases.
       </p>
     </section>
   )

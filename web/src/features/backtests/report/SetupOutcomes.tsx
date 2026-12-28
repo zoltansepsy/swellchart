@@ -11,7 +11,7 @@ import {
 const TEXT: Record<string, string> = {
   planned: 'Became a plan',
   confidence: 'Share of the ranking below the minimum',
-  opposing: 'Against the next longer candles',
+  opposing: 'The next longer candles point the other way',
   reward_to_risk: 'First target too close for the risk',
   same_trade: 'Already had a plan for the same trade',
   no_targets: 'No target beyond the entry',

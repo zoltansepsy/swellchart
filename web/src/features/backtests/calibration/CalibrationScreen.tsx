@@ -43,8 +43,8 @@ export function CalibrationScreen() {
           <header>
             <h1 className="text-xl font-semibold">Calibration</h1>
             <p className="text-sm text-muted-foreground">
-              Adds to each share of the ranking how often such counts came true in the past, for
-              every member.
+              Shows, beside the share of the ranking, how often past counts and plans with a similar
+              share reached target 1 first. Applies to every member.
             </p>
           </header>
           <InForce />

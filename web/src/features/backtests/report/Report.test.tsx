@@ -4,6 +4,7 @@ import { Outlet } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BacktestScreen } from '@/features/backtests/BacktestScreen'
+import { TERM_TEXTS } from '@/features/help/termTexts'
 import { rText, type BacktestReport, type CurveTrades } from '@/lib/backtests'
 import {
   emptyCurve,
@@ -72,7 +73,9 @@ describe('the report', { timeout: 30_000 }, () => {
     expect(screen.getByRole('img', { name: /Running total in times the risk/ })).toHaveTextContent(
       'closed trades: ends at',
     )
-    expect(screen.getByRole('columnheader', { name: 'Result in year, × risk' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('columnheader', { name: /^Result in year, ×\srisk$/ }),
+    ).toBeInTheDocument()
   })
 
   it('says that the whole run is in the test years', async () => {
@@ -177,11 +180,80 @@ describe('the report', { timeout: 30_000 }, () => {
     expect(slider).toHaveAttribute('aria-valuenow', String(n))
   })
 
+  it('counts as won the trades that reached target 1, a small loss after costs included', async () => {
+    const report = oneYearReport()
+    // Two reached the target, one of them ended just below zero after its costs.
+    report.plans.all = fixtureStats([2, -0.02, -1, -1], {
+      wins: 2,
+      losses: 2,
+      win_rate: 0.5,
+      avg_win_r: 0.99,
+      avg_loss_r: -1,
+    })
+    await show(report)
+    const tiles = screen
+      .getAllByText('Share won')
+      .flatMap((e) => e.closest('dt')?.parentElement ?? [])
+    expect(tiles[0]).toHaveTextContent('50%')
+    expect(screen.getByText('Average win').closest('dt')!.parentElement).toHaveTextContent(
+      '2 reached target 1',
+    )
+    expect(screen.getByText('Average loss').closest('dt')!.parentElement).toHaveTextContent(
+      '2 hit the stop',
+    )
+    expect(
+      screen.getByText(/Share won: of the closed trades, those that reached target 1 before/),
+    ).toHaveTextContent('Win / loss: the average result of those, and of the trades that hit')
+    expect(screen.queryByText(/ended in profit/)).not.toBeInTheDocument()
+    expect(TERM_TEXTS.won.hint).toBe(
+      'Of all closed trades, the share that reached target 1 before the stop.',
+    )
+    expect(TERM_TEXTS.won.more).toContain('can, rarely, still end with a small loss')
+    expect(TERM_TEXTS['money-result'].more).toContain(
+      'Trades that ran at the same time are all counted, even if one account could not have held them all.',
+    )
+  })
+
+  it('heads the plans table in short, with the full names still read out', async () => {
+    await show(oneYearReport())
+    expect(screen.getByText(/^Results in × risk \(times what a trade risked\)/)).toBeInTheDocument()
+    const table = screen.getByRole('table', { name: 'Plans by group' })
+    const head = within(table).getByRole('columnheader', { name: /^Result per plan, ×\srisk/ })
+    expect(within(head).getByText('Per plan')).toHaveAttribute('aria-hidden')
+  })
+
+  it('says of an empty choice how to see the other trades', async () => {
+    // No trade is left once a candle length is picked.
+    await show(oneYearReport(), emptyCurve())
+    const curve = screen.getByRole('region', { name: 'Running total over time' })
+    within(curve).getByRole('combobox', { name: 'Candle length' }).focus()
+    await userEvent.keyboard('{Enter}')
+    await userEvent.click(screen.getByRole('option', { name: '1h' }))
+    expect(
+      screen.getByText('No closed trades for this choice. Choose “All” to see the others.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Test a longer range/)).not.toBeInTheDocument()
+  })
+
+  it('says what was missing where no plan could be made, and that the past is no forecast', async () => {
+    const report = oneYearReport()
+    report.coverage[0]!.closes_without_basis = 1180
+    await show(report)
+    expect(
+      screen.getByText(
+        /1,180 of 11,000 candle closes had no recent price from both markets, so no plan could be made there\./,
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/It does not say what comes next\./)).toBeInTheDocument()
+  })
+
   it('shows the average per closed trade beside the expectancy per plan', async () => {
     const report = oneYearReport()
     await show(report)
     const tile = screen.getByText('Average result').closest('dt')!.parentElement!
     expect(tile).toHaveTextContent(rText(report.plans.all.avg_r))
-    expect(screen.getAllByRole('columnheader', { name: /^Average result, × risk/ })).toHaveLength(1)
+    expect(screen.getAllByRole('columnheader', { name: /^Average result, ×\srisk/ })).toHaveLength(
+      1,
+    )
   })
 })

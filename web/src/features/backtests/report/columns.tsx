@@ -1,7 +1,7 @@
 import { Rate } from '@/features/backtests/report/Rate'
 import type { Column, Row } from '@/features/backtests/report/StatsTable'
 import { TIMEFRAME_ORDER } from '@/features/backtests/startForm'
-import { candleName } from '@/features/backtests/words'
+import { candleName, TIMES_RISK } from '@/features/backtests/words'
 import { label } from '@/features/help/terms'
 import {
   bucketText,
@@ -25,44 +25,56 @@ export const PLAN_COLUMNS: Column<PlanStats>[] = [
       </span>
     ),
   },
-  { key: 'closed', header: 'Closed trades', cell: (s) => s.closed.toLocaleString('en-US') },
+  {
+    key: 'closed',
+    header: 'Closed trades',
+    short: 'Closed',
+    cell: (s) => s.closed.toLocaleString('en-US'),
+  },
   {
     key: 'win',
     header: label('won'),
+    short: 'Won',
     term: 'won',
     cell: (s) => <Rate share={s.win_rate} n={s.closed} />,
   },
   {
     key: 'expectancy',
-    header: `${label('result-per-plan')}, × risk`,
+    header: `${label('result-per-plan')}, ${TIMES_RISK}`,
+    short: 'Per plan',
     term: 'result-per-plan',
     cell: (s) => rText(s.expectancy_r),
   },
   {
     key: 'per-trade',
-    header: `${label('average-result')}, × risk`,
+    header: `${label('average-result')}, ${TIMES_RISK}`,
+    short: 'Per trade',
     term: 'average-result',
     cell: (s) => rText(s.avg_r),
   },
   {
     key: 'average',
-    header: 'Average win / loss, × risk',
+    header: `Average win / loss, ${TIMES_RISK}`,
+    short: 'Win / loss',
     cell: (s) => `${rText(s.avg_win_r)} / ${rText(s.avg_loss_r)}`,
   },
   {
     key: 'total',
-    header: 'Total result, × risk',
+    header: `Total result, ${TIMES_RISK}`,
+    short: 'Total',
     cell: (s) => (s.closed ? rText(s.total_r) : '—'),
   },
   {
     key: 'drop',
-    header: `${label('worst-drop')}, × risk`,
+    header: `${label('worst-drop')}, ${TIMES_RISK}`,
+    short: 'Worst drop',
     term: 'worst-drop',
     cell: (s) => (s.closed ? rText(-s.max_drawdown_r) : '—'),
   },
   {
     key: 'time',
     header: `${label('time-in-trade')}, median`,
+    short: 'Median time',
     term: 'time-in-trade',
     cell: (s) =>
       s.median_hours_in_trade === null ? '—' : durationText(s.median_hours_in_trade * 3600),

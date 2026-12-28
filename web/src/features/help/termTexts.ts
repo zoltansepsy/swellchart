@@ -672,8 +672,8 @@ const APP = group('Road maps, backtests and the app', {
     related: ['won', 'average-result', 'worst-drop'],
   },
   won: {
-    hint: 'Of all closed trades, the share that ended in profit.',
-    more: 'Alone it says little: many small wins can be lost in one large loss. Read it with the average result.',
+    hint: 'Of all closed trades, the share that reached target 1 before the stop.',
+    more: 'After costs such a trade can, rarely, still end with a small loss. Alone the share says little: read it with the average result.',
     used: ['backtests'],
     related: ['average-result', 'cases'],
   },
@@ -702,7 +702,7 @@ const APP = group('Road maps, backtests and the app', {
   },
   'money-result': {
     hint: 'What the closed trades would have made or lost on the account size you gave, after costs.',
-    more: 'Every trade is sized from the same starting amount: gains are not reinvested.',
+    more: 'Every trade is sized from the same starting amount: gains are not reinvested. Trades that ran at the same time are all counted, even if one account could not have held them all.',
     used: ['backtests'],
   },
   cases: {
