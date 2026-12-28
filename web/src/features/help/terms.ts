@@ -130,6 +130,10 @@ export const TERMS = {
   post: { label: 'Post' },
   'not-live': { label: 'Not received live' },
   'fast-news': { label: 'Fast news' },
+  'sudden-move': { label: 'Sudden move' },
+  'usual-move': { label: 'Usual move', unit: '%' },
+  'price-after': { label: 'Price after', unit: 'quote currency' },
+  'move-span': { label: 'From – to', unit: 'time' },
   'trend-filter': { label: 'Trend filter', unit: 'up, flat' },
   'size-limit': { label: 'Size limit', unit: '%' },
 

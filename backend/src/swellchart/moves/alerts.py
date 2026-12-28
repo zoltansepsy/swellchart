@@ -20,7 +20,6 @@ from swellchart.alerts.model import (
 from swellchart.alerts.quiet import in_quiet_hours
 from swellchart.alerts.rules import with_releases
 from swellchart.alerts.store import AlertStore
-from swellchart.data.store import MarketReader
 from swellchart.db import why
 from swellchart.domain import AlertStatus, AlertType
 from swellchart.moves import headlines, messages
@@ -65,7 +64,6 @@ class MoveAlertJob:
         alerts: AlertStore,
         moves: MoveStore,
         news: NewsStore,
-        reader: MarketReader,
         *,
         web_url: str | None,
         clock: Callable[[], datetime],
@@ -74,7 +72,6 @@ class MoveAlertJob:
         self._alerts = alerts
         self._moves = moves
         self._news = news
-        self._reader = reader
         self._web_url = web_url
         self._clock = clock
         self._releases = releases
@@ -101,11 +98,10 @@ class MoveAlertJob:
             for m in found
         }
         near = self._releases(now)
-        markets = {i.id: i.key for i in self._reader.instruments()}
         queued = 0
         for member in self._alerts.brief_members():
             try:
-                queued += self._member(member, found, told, markets, near, now)
+                queued += self._member(member, found, told, near, now)
             except DatabaseError as exc:  # its message can quote the alert's text
                 log.error("price move alerts: user %s failed: %s", member.user_id, why(exc))
             except Exception as exc:
@@ -119,7 +115,6 @@ class MoveAlertJob:
         member: BriefMember,
         found: Sequence[StoredMove],
         told: dict[int, list[headlines.Told]],
-        markets: dict[int, str],
         near: Sequence[Release],
         now: datetime,
     ) -> int:
@@ -141,8 +136,7 @@ class MoveAlertJob:
             allowed, last = may_tell(stored, before, now)
             if not allowed:
                 continue
-            market = markets[stored.instrument_id]
-            draft = self._draft(member, stored, told[stored.id], market, near, now, tz, last=last)
+            draft = self._draft(member, stored, told[stored.id], near, now, tz, last=last)
             queued += self._alerts.commit_move_alerts([draft], now)
         return queued
 
@@ -151,7 +145,6 @@ class MoveAlertJob:
         member: BriefMember,
         stored: StoredMove,
         told: Sequence[headlines.Told],
-        market: str,
         near: Sequence[Release],
         now: datetime,
         tz: ZoneInfo,
@@ -167,8 +160,7 @@ class MoveAlertJob:
             last=last,
         )
         text = with_releases(text, AlertType.PRICE_MOVE, near, now, tz)
-        # The chart, until there is a list of the moves.
-        link = screen_link(self._web_url, "/chart", instrument=market)
+        link = screen_link(self._web_url, "/news", move=str(stored.id))
         return AlertDraft(
             user_id=member.user_id,
             type=AlertType.PRICE_MOVE,
