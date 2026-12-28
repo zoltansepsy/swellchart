@@ -3,6 +3,20 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-28 · Settings, Bybit account, copilot and notifications in plain words (#132)
+
+- **"Followed markets" and "Watched markets"**, not "instruments": the word is not for beginners. URLs and
+  code keep it.
+- **Following no market is said where it is noticed** (empty notification tray, top of the alert settings).
+  The words are narrower than "no alerts": releases, news, road maps and the Bybit account still alert.
+- **Values, defaults and limits are unchanged.** Only words and unit labels changed ("R" is now "to 1",
+  "bars" is "candles"). Weights and other plain numbers of the analysis settings have no unit; their help
+  says what scale they are on.
+- **A cited gap or count is looked up when its chip appears**, to give it a name. Before, it was looked up
+  only when pressed. A count is named by its place in the ranking now, which can differ from the answer's.
+- **The bell keeps its number.** Its name is the button's tooltip and accessible name; the text check
+  cannot see that, so those entries stay in `web/visual/text-known.json`.
+
 ## 2026-12-27 · The total market cap screen, and faults of its source (#142)
 
 - **Faulty samples are left out when read, not deleted.** The source has faults lasting longer than the

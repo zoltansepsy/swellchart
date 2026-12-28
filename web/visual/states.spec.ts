@@ -29,6 +29,14 @@ const SHOTS: Shot[] = [
   { story: 'live-staledatabanner--one-feed', viewports: BOTH, themes: THEMES },
   { story: 'live-notificationtray--open', viewports: BOTH, themes: THEMES },
   {
+    story: 'live-notificationtray--follows-none',
+    viewports: BOTH,
+    themes: ['dark'],
+    ready: async (page) => {
+      await page.getByRole('link', { name: 'Choose markets' }).waitFor()
+    },
+  },
+  {
     story: 'live-liveprice--directions',
     viewports: BOTH,
     themes: THEMES,
