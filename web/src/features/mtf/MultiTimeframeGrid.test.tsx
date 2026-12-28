@@ -89,7 +89,7 @@ describe('MultiTimeframeGrid', () => {
   it('asks for one analysis summary and no per-timeframe scenario lists', async () => {
     const calls = fakeApi({ [`GET ${SUMMARY}`]: [200, mtfSummary({ conflicts: 1 })] })
     mount()
-    expect(await screen.findByText(/Conflict/)).toBeInTheDocument()
+    expect(await screen.findByText(/Point different ways/)).toBeInTheDocument()
     const paths = calls.map((c) => c.path)
     expect(paths.filter((p) => p.startsWith('/analysis/summary'))).toHaveLength(1)
     expect(paths.filter((p) => p.startsWith('/scenarios'))).toHaveLength(0)
@@ -100,7 +100,7 @@ describe('MultiTimeframeGrid', () => {
     fakeApi({ [`GET ${SUMMARY}`]: [200, mtfSummary({ conflicts: 1 })] })
     mount()
     await userEvent.click(
-      await screen.findByRole('button', { name: /show the 4h and 1h conflict/i }),
+      await screen.findByRole('button', { name: /show where 4h and 1h differ/i }),
     )
     expect(useUi.getState().selection).toEqual({ kind: 'scenario', id: 'scn-4h-1' })
   })
@@ -108,7 +108,7 @@ describe('MultiTimeframeGrid', () => {
   it('says the timeframes agree when they do', async () => {
     fakeApi({ [`GET ${SUMMARY}`]: [200, mtfSummary({ conflicts: 0 })] })
     mount()
-    expect(await screen.findByText('Timeframes agree')).toBeInTheDocument()
+    expect(await screen.findByText('Candle lengths agree')).toBeInTheDocument()
   })
 
   it('offers a retry when the analysis fails, and keeps the charts', async () => {
@@ -122,7 +122,7 @@ describe('MultiTimeframeGrid', () => {
   it('says so when the instrument is not analysed', async () => {
     fakeApi({ [`GET ${SUMMARY}`]: [200, mtfSummary({ analysed: false })] })
     mount()
-    expect(await screen.findByText(/Not analysed: wave counts are off/)).toBeInTheDocument()
+    expect(await screen.findByText(/No wave counts: they are switched off/)).toBeInTheDocument()
   })
 
   it('asks for the tree through the selected count, and keeps the selection when the main timeframe changes', async () => {

@@ -159,6 +159,48 @@ function gapEventTime(row: EventRow): string {
   return at && !Number.isNaN(Date.parse(at)) ? ` ${verb} ${formatClock(at)}.` : ''
 }
 
+const CANDLES: Record<string, string> = { '1d': '1 day', '1w': '1 week' }
+
+/** What to do about an event, in one line; null when there is nothing to do. */
+export function nextStep(row: EventRow): string | null {
+  // "Press to …" only where the row can be pressed.
+  if (EVENT_META[row.type].selects && !row.ref_id) return null
+  switch (row.type) {
+    case 'scenario':
+      return 'Press to see the count on the chart.'
+    case 'gap':
+      return 'Press to see the gap on the chart.'
+    case 'plan':
+      return 'Press to check the plan.'
+    case 'road_map':
+      return 'Press to see your road map.'
+    case 'backtest':
+      return eventHref(row) ? 'Press to read the report.' : null
+    case 'health':
+      return parseHealth(row)?.status === 'stale'
+        ? 'Check the price at your exchange before you act.'
+        : null
+    case 'alert':
+      return row.payload.kind === 'telegram_blocked' ? 'Link it again in Settings, Telegram.' : null
+    default:
+      return null
+  }
+}
+
+/** "BTCUSDT@binance-spot 4h: count invalidated (…)": the engine's words for a wave count. */
+function waveSummary(payload: EventRow['payload'], nameFor: (key: string) => string) {
+  const summary = str(payload.summary)
+  const key = str(payload.instrument)
+  const tf = str(payload.tf)
+  if (!summary || !key || !tf || !summary.startsWith(`${key} ${tf}: `)) return null
+  const what = summary
+    .slice(key.length + tf.length + 3)
+    .replace(/^count /, 'wave count ')
+    .replace('invalidated', 'invalid')
+    .replace('superseded', 'replaced')
+  return `${nameFor(key)}, ${CANDLES[tf] ?? tf}: ${what.startsWith('wave') ? what : `wave count: ${what}`}`
+}
+
 /** A gap's summary begins with the market's key, which is for the machine: the name goes there. */
 function namedSummary(payload: EventRow['payload'], nameFor: (key: string) => string) {
   const summary = str(payload.summary)
@@ -179,10 +221,15 @@ export function describeEvent(
       ? 'Feed stale'
       : 'Feed live again'
     : EVENT_META[row.type].label
+  const market = str(row.payload.instrument)
+  const planText = row.type === 'plan' ? describePlanEvent(row.payload) : null
   const summary =
+    (row.type === 'scenario' ? waveSummary(row.payload, nameFor) : null) ??
     namedSummary(row.payload, nameFor) ??
     (row.type === 'plan'
-      ? describePlanEvent(row.payload)
+      ? planText && market
+        ? `${nameFor(market)}: ${planText}`
+        : planText
       : row.type === 'backtest'
         ? describeBacktestEvent(row.payload, row.ref_id)
         : null)

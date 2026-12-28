@@ -6,6 +6,7 @@ import {
   EVENT_TYPES,
   eventHref,
   inTray,
+  nextStep,
   isEventRow,
   parseHealth,
   type EventRow,
@@ -166,8 +167,27 @@ describe('describeEvent for plans', () => {
     }
     expect(describeEvent(row)).toEqual({
       title: 'Trade plan',
-      detail: 'Short plan armed: entry reached on 4h',
+      detail: 'x: Short plan armed: entry reached on 4h',
     })
+  })
+})
+
+describe('wave count events', () => {
+  it('name the market, say wave count and what to do', () => {
+    const event = row({
+      type: 'scenario',
+      payload: {
+        instrument: 'BTCUSDT@binance-spot',
+        tf: '1d',
+        summary: 'BTCUSDT@binance-spot 1d: count invalidated (wave 4 overlaps wave 1)',
+      },
+    })
+    expect(describeEvent(event, () => 'BTCUSDT').detail).toBe(
+      'BTCUSDT, 1 day: wave count invalid (wave 4 overlaps wave 1)',
+    )
+    // Only a row that leads somewhere says to press it.
+    expect(nextStep({ ...event, ref_id: 'count-1' })).toBe('Press to see the count on the chart.')
+    expect(nextStep({ ...event, ref_id: null })).toBeNull()
   })
 })
 

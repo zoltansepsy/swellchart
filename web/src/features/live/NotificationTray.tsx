@@ -1,19 +1,27 @@
 import { Bell } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useRef, useState } from 'react'
+import { lazy, Suspense, useRef, useState } from 'react'
 import { Link } from 'react-router'
 
-import { EmptyState } from '@/components/EmptyState'
 import { IconButton } from '@/components/IconButton'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { describeEvent, EVENT_META, eventHref, type EventRow } from '@/features/live/events'
-import { instrumentName, useInstruments } from '@/features/instruments/instruments'
+import {
+  describeEvent,
+  EVENT_META,
+  eventHref,
+  nextStep,
+  type EventRow,
+} from '@/features/live/events'
+import { shortName, useInstruments } from '@/features/instruments/instruments'
 import { needsAnswer, useMatches } from '@/features/matches/queries'
 import { TrayMatches } from '@/features/matches/TrayMatches'
 import { formatClock } from '@/lib/format'
 import { useLive } from '@/stores/live'
 import { useMatchReview } from '@/stores/matchReview'
 import { useUi } from '@/stores/ui'
+
+// Loaded when an empty tray is first opened: it asks what the member follows.
+const NothingNew = lazy(() => import('./NothingNew').then((m) => ({ default: m.NothingNew })))
 
 /**
  * The bell with this session's live events, newest first, and above them the Bybit trades that wait
@@ -41,7 +49,7 @@ export function NotificationTray({ defaultOpen = false }: { defaultOpen?: boolea
 
   const nameFor = (key: string) => {
     const found = instruments?.find((i) => i.key === key)
-    return found ? instrumentName(found) : key
+    return found ? shortName(found) : key
   }
   const change = (next: boolean) => {
     setOpen(next)
@@ -51,12 +59,14 @@ export function NotificationTray({ defaultOpen = false }: { defaultOpen?: boolea
   const item = (row: EventRow) => {
     const { icon: Icon, selects } = EVENT_META[row.type]
     const { title, detail } = describeEvent(row, nameFor)
+    const next = nextStep(row)
     const body = (
       <>
         <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="text-sm">{title}</span>
           {detail && <span className="text-xs text-muted-foreground">{detail}</span>}
+          {next && <span className="text-xs text-muted-foreground">{next}</span>}
         </span>
         <time dateTime={row.ts} className="price text-xs text-muted-foreground">
           {formatClock(row.ts)}
@@ -103,7 +113,8 @@ export function NotificationTray({ defaultOpen = false }: { defaultOpen?: boolea
   return (
     <Popover open={open} onOpenChange={change}>
       <PopoverTrigger asChild>
-        <IconButton ref={bell} label="Notifications" className="relative" aria-label={label}>
+        {/* The tooltip says what the number on the bell counts. */}
+        <IconButton ref={bell} label={label} className="relative">
           <Bell />
           {count > 0 && (
             <span className="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-primary px-1 text-xs text-primary-foreground">
@@ -136,7 +147,16 @@ export function NotificationTray({ defaultOpen = false }: { defaultOpen?: boolea
             />
           )}
           {events.length === 0 ? (
-            waiting.length === 0 && <EmptyState compact icon={Bell} title="Nothing new" />
+            waiting.length === 0 && (
+              <Suspense fallback={null}>
+                <NothingNew
+                  onNavigate={() => {
+                    bell.current?.focus()
+                    setOpen(false)
+                  }}
+                />
+              </Suspense>
+            )
           ) : (
             <ol aria-label="Recent events" className="divide-y">
               <AnimatePresence initial={false}>

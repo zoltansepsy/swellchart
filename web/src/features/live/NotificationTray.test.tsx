@@ -8,6 +8,7 @@ import { events, resetStores } from '@/test/fixtures'
 import { match, matchList, seedMatches } from '@/test/matchFixtures'
 import { firstCheck } from '@/test/accountFixtures'
 import { fakeApi } from '@/test/fakeApi'
+import { queryKeys } from '@/lib/queryKeys'
 import { useAccount } from '@/features/account/queries'
 import { Providers } from '@/test/Providers'
 import { useLive } from '@/stores/live'
@@ -46,7 +47,7 @@ describe('NotificationTray', () => {
     )
     expect(items).toHaveLength(4)
     expect(items[0]).toHaveTextContent('Feed stale')
-    expect(items[0]).toHaveTextContent('BTC · CME continuous')
+    expect(items[0]).toHaveTextContent('BTC')
     expect(items[3]).toHaveTextContent('1d: the leading count is now an impulse up in wave (3)')
     expect(useLive.getState().unread).toBe(0)
   })
@@ -76,10 +77,34 @@ describe('NotificationTray', () => {
     expect(screen.queryByRole('list', { name: 'Recent events' })).not.toBeInTheDocument()
   })
 
-  it('shows an empty state', async () => {
-    tray()
+  it('shows an empty state that leads to the alert settings', async () => {
+    render(
+      <Providers
+        seed={(c) => c.setQueryData(queryKeys.watchlist, { instruments: ['BTCUSDT@binance-spot'] })}
+      >
+        <NotificationTray />
+      </Providers>,
+    )
     await userEvent.click(await screen.findByRole('button', { name: 'Notifications' }))
-    expect(screen.getByRole('heading', { name: 'Nothing new' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Nothing new' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Choose alerts' })).toHaveAttribute(
+      'href',
+      '/settings/alerts',
+    )
+  })
+
+  it('tells a member who follows no market, and leads to the switches', async () => {
+    render(
+      <Providers seed={(c) => c.setQueryData(queryKeys.watchlist, { instruments: [] })}>
+        <NotificationTray />
+      </Providers>,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Notifications' }))
+    expect(await screen.findByRole('heading', { name: 'You follow no market' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Choose markets' })).toHaveAttribute(
+      'href',
+      '/settings/instruments',
+    )
   })
 })
 
@@ -144,7 +169,7 @@ describe('NotificationTray: trades to confirm', () => {
   it('says nothing new only when there is neither', async () => {
     withMatches([])
     await userEvent.click(await screen.findByRole('button', { name: 'Notifications' }))
-    expect(screen.getByText('Nothing new')).toBeInTheDocument()
+    expect(await screen.findByText('Nothing new')).toBeInTheDocument()
   })
 })
 
