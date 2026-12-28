@@ -396,6 +396,19 @@ describe('ChartController cursor', () => {
     expect(spacings[1]).toBeCloseTo(spacings[0]! * 1.25)
   })
 
+  it('zooms one step from the drawn bars, both ends of the range counted', () => {
+    const { controller, chart } = setup()
+    controller.setData('k', history, [])
+    const timeScale = (
+      chart.timeScale as unknown as () => Record<string, ReturnType<typeof vi.fn>>
+    )()
+    // 800 px hold 100 bars: the range from the first to the last of them is 99 wide.
+    timeScale.getVisibleLogicalRange = vi.fn(() => ({ from: 0, to: 99 }))
+    timeScale.applyOptions!.mockClear()
+    controller.act({ type: 'zoom', dir: 1 })
+    expect(timeScale.applyOptions).toHaveBeenCalledWith({ barSpacing: 10 })
+  })
+
   it('moves the reading cursor and announces on arrows, Home and End', () => {
     const { controller, store, announce } = setup()
     controller.setData('k', history, [])

@@ -19,7 +19,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
   label with a warning are never folded away.
 - **Small grid cells show a short head** and the rest under the pointer. Both a narrow and a low cell count, so the
   threshold follows the cell and not the window.
-- **Zoom presses add up** also when they come faster than the chart draws.
+- **Zoom presses add up** also when they come faster than the chart draws, and each is one step (the drawn bar
+  width was read one bar too wide, so a press after a redraw went further).
 - **No stray scrollbars:** the hidden news button and the hidden sentences of the rail and the panels stood outside
   their scroll areas, which gave the chart screen, and on a low window the whole page, a scrollbar with nothing to
   scroll.

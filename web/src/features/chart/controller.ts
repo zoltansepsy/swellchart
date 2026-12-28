@@ -1168,7 +1168,7 @@ export class ChartController {
       case 'zoom': {
         // A press before the next drawing starts from what the last one asked for: the chart
         // still shows the old bars then, and quick presses would be lost.
-        const spacing = this.zoomAsked ?? currentBarSpacing(this.chart)
+        const spacing = this.zoomAsked ?? this.drawnSpacing()
         const min = time.options().minBarSpacing
         const next = Math.min(
           MAX_BAR_SPACING,
@@ -1329,6 +1329,18 @@ export class ChartController {
   /** Last data, for tests and benchmarks. */
   get barCount(): number {
     return this.feed.data().length
+  }
+
+  /**
+   * The bar spacing as drawn, to zoom from: the option does not follow wheel and pinch. The
+   * visible range holds both of its end bars, so one bar more than their difference.
+   */
+  private drawnSpacing(): number {
+    const time = this.chart.timeScale()
+    const range = time.getVisibleLogicalRange()
+    const width = time.width()
+    if (!range || width <= 0) return time.options().barSpacing
+    return width / Math.max(1, range.to - range.from + 1)
   }
 
   destroy() {
