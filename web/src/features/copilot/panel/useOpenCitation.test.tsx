@@ -138,7 +138,8 @@ describe('pressing a citation', () => {
     expect(chip('1d #9')).toHaveAttribute('aria-disabled', 'true')
     await userEvent.click(chip('Plan 99999999999999999999'))
     expect(await screen.findByText(/This plan was not found/)).toBeInTheDocument()
-    expect(calls).toHaveLength(1)
+    // One look for the chip's name, one for the press.
+    expect(calls).toHaveLength(2)
   })
 
   it('leaves the chart alone for a gap or count of an unwatched market', async () => {
@@ -154,7 +155,7 @@ describe('pressing a citation', () => {
     await open(`See [gap 7] and [scenario ${ID}].`)
     await userEvent.click(chip('Gap 7'))
     expect(await screen.findByText(/This gap's market is not on the watchlist/)).toBeVisible()
-    await userEvent.click(screen.getByRole('button', { name: /#\d+, show on the chart$/ }))
+    await userEvent.click(screen.getByRole('button', { name: /[Cc]ount.*, show on the chart$/ }))
     expect(await screen.findByText(/This count's market is not on the watchlist/)).toBeVisible()
     expect(useUi.getState()).toMatchObject({
       instrument: 'BTC@cme-continuous',
@@ -169,6 +170,19 @@ describe('pressing a citation', () => {
     )
     expect(chip('1d #1')).toBeInTheDocument()
     expect(chip('BTCUSDT Bybit perp 1d #1')).toBeInTheDocument()
+  })
+
+  it('names a gap by its day and a count by its place, once they are known', async () => {
+    const gap = fixtureGap({ id: 4512, formed_at: '2026-12-17T22:00:00Z' })
+    fakeApi({
+      'GET /gaps?id=4512&hidden=all&source=all': [200, { gaps: [gap], total: 1 }],
+      [path]: [200, fixtureDetail(scenario)],
+    })
+    await open(`See [gap 4512] and [scenario ${ID}].`)
+    expect(await screen.findByRole('button', { name: /^CME gap 1[78] Dec/ })).toBeInTheDocument()
+    expect(
+      await screen.findByRole('button', { name: /(Main count|Count \d+), 1 day/ }),
+    ).toBeInTheDocument()
   })
 
   it('can be pressed again after a network error', async () => {

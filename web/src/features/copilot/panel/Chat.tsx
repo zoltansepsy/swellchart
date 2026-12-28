@@ -33,7 +33,6 @@ const gapQuestions = (name: string) => [
 ]
 
 function Suggestions({ chat }: { chat: string }) {
-  const tf = useUi((s) => s.timeframe)
   const instrument = useUi((s) => s.instrument)
   const instruments = useInstruments().data ?? []
   const other = instrument !== null && !isBitcoin(instrument)
@@ -45,16 +44,16 @@ function Suggestions({ chat }: { chat: string }) {
       ? gapQuestions(plainName(market.symbol))
       : []
     : [
-        `Why is the top ${tf} count ranked first?`,
-        'Summarise all timeframes in five lines.',
-        'Which open CME gaps sit inside a target zone?',
-        `What would invalidate the leading ${tf} count?`,
+        'Explain the main count to a beginner.',
+        'What would prove the main count wrong?',
+        'What is a CME gap?',
+        'What should I check before I take a plan?',
       ]
   return (
     <EmptyState
       compact
       icon={Bot}
-      title="Ask about the analysis"
+      title="Ask about what you see"
       action={
         questions.length > 0 && (
           <ul className="flex w-full flex-col gap-2">
@@ -78,7 +77,7 @@ function Suggestions({ chat }: { chat: string }) {
         )
       }
     >
-      Answers use only this app&apos;s counts, gaps, plans and sizing.
+      It answers from the app&apos;s own data.
       {other && ' Counts and plans are for Bitcoin only.'}
     </EmptyState>
   )

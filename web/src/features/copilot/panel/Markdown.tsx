@@ -44,12 +44,12 @@ const COMPONENTS: Components = {
     <code className="rounded-sm bg-muted px-1 font-mono text-xs">{children}</code>
   ),
   pre: ({ children }) => (
-    <div role="region" aria-label="Code" tabIndex={0} className={SCROLLS}>
+    <div role="region" aria-label="Code" tabIndex={0} data-scrolls className={SCROLLS}>
       <pre className="p-2">{children}</pre>
     </div>
   ),
   table: ({ children }) => (
-    <div role="region" aria-label="Table" tabIndex={0} className={SCROLLS}>
+    <div role="region" aria-label="Table" tabIndex={0} data-scrolls className={SCROLLS}>
       <table className="w-full text-left text-xs">{children}</table>
     </div>
   ),

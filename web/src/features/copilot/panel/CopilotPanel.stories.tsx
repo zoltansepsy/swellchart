@@ -2,6 +2,8 @@ import type { QueryClient } from '@tanstack/react-query'
 
 import { CopilotDrawer } from '@/features/copilot/CopilotDrawer'
 import { copilotKeys } from '@/features/copilot/panel/api'
+import { gapKeys } from '@/features/gaps/api'
+import { scenarioKeys } from '@/features/scenarios/api'
 import { capText, LOST_CONTACT } from '@/features/copilot/panel/failures'
 import { ApiError } from '@/lib/api'
 import { prefillFor } from '@/lib/copilot'
@@ -16,7 +18,10 @@ import {
   seedCopilot,
   strippedReply,
 } from '@/test/copilotFixtures'
+import { fixtureBars } from '@/test/candles'
 import { resetStores } from '@/test/fixtures'
+import { fixtureGap } from '@/test/gapFixtures'
+import { fixtureDetail, fixtureScenarios } from '@/test/scenarioFixtures'
 import { Providers } from '@/test/Providers'
 import { seedError, seedPending } from '@/test/seed'
 import { useCopilot, type Failure, type Turn } from '@/stores/copilot'
@@ -74,14 +79,28 @@ function Frame({ seed = seedCopilot }: { seed?: (client: QueryClient) => void })
   )
 }
 
+/** What the reply cites, so that its chips go by their names. */
+function seedCited(client: QueryClient) {
+  for (const id of [4512, 4520]) {
+    const formed_at = id === 4512 ? '2026-12-12T22:00:00Z' : '2026-12-17T22:00:00Z'
+    client.setQueryData(gapKeys.one(String(id)), fixtureGap({ id, formed_at }))
+  }
+  const count = fixtureScenarios({ bars: fixtureBars({ count: 300, tf: '1d' }), tf: '1d' })[0]!
+  client.setQueryData(scenarioKeys.detail('btc-1d-000001'), fixtureDetail({ ...count, rank: 1 }))
+}
+
 const withReply =
   (reply = fixtureReply()) =>
-  (client: QueryClient) =>
+  (client: QueryClient) => {
     seedCopilot(client, { messages: [fixtureMessage(), reply] })
+    seedCited(client)
+  }
 
 const meta = preview.meta({
   title: 'Copilot/Panel',
   component: CopilotDrawer,
+  // The desktop panel: a phone shows the sheet instead.
+  tags: ['desktop-only'],
   parameters: { layout: 'fullscreen' },
   beforeEach: open(),
 })
