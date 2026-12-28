@@ -4,7 +4,7 @@
  * chart it lies at the top left with its place kept free; a chart of the grid has it in its head,
  * and a small one only its short form there.
  */
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { useStore } from 'zustand'
 
@@ -118,10 +118,11 @@ function FigureLine({
           </span>
         </span>
       )}
+      {rest && <>{named(label('volume'), f.volume)}</>}
+      {/* A warning: with the close, also where the other figures are only pointed at. */}
+      {head && f.spike && <span className="text-warning">{label('price-spike')}</span>}
       {rest && (
         <>
-          {named(label('volume'), f.volume)}
-          {f.spike && <span className="text-warning">{label('price-spike')}</span>}
           {f.rsi !== null && named('RSI', f.rsi)}
           {f.macd === '—' && named(label('macd'), '—')}
           {Array.isArray(f.macd) && (
@@ -240,7 +241,7 @@ function Levels({
             ,{' '}
             {level.note ??
               (short
-                ? from(level.price, close, 'the price').replace(/ the price$/, '')
+                ? from(level.price, close, 'the price').replace(/(above|below) the price$/, '$1')
                 : from(level.price, close, 'the price'))}
           </span>
         )
@@ -255,11 +256,26 @@ function Second({ invalid, slots }: { invalid: number | null; slots: readonly Re
   return pointing ? <Pointer invalid={invalid} /> : <Levels slots={slots} testid="distances" />
 }
 
+/** Tells the chart which levels the head names: a quiet chart boxes no other on its axis. */
+function useNamedLevels(most: number = READOUT_SLOTS.length) {
+  const { store, controller } = useChart()
+  const close = useStore(store, (s) => s.latest?.bar.close ?? null)
+  const prices = useLevels(close)
+    .slice(0, most)
+    .map((l) => l.level.price)
+    .join()
+  useEffect(
+    () => controller.labels.setNamed(prices ? prices.split(',').map(Number) : []),
+    [controller, prices],
+  )
+}
+
 /**
  * A grid cell's head: the candle and every level. Its height follows from the chart's width alone,
  * never from what is under the pointer: the longest the lines can be lies unseen under them.
  */
 export function CellReading() {
+  useNamedLevels()
   const figures = useFigures(null)
   const widest = useWidest()
   const { store } = useChart()
@@ -290,16 +306,101 @@ export function CellReading() {
   )
 }
 
+/** A grid chart narrower than this shows the box only while pointed at, and a shorter one. */
+const NARROW = 450
+
+/** The half of the price pane the box keeps to, away from the pointer; null: not pointed at. */
+function usePointedSide(): 'top' | 'bottom' | null {
+  const { controller } = useChart()
+  const [side, setSide] = useState<'top' | 'bottom' | null>(null)
+  useEffect(() => {
+    const el = controller.chart.chartElement().closest<HTMLElement>('[data-chart-ready]')
+    if (!el) return
+    const move = (e: PointerEvent) => {
+      const y = e.clientY - el.getBoundingClientRect().top
+      setSide(y < controller.chart.paneSize(0).height / 2 ? 'bottom' : 'top')
+    }
+    const leave = () => setSide(null)
+    // The keyboard's cursor points too; a chart that only kept the focus of a click does not.
+    const key = () => setSide('top')
+    el.addEventListener('pointermove', move)
+    el.addEventListener('pointerleave', leave)
+    el.addEventListener('keydown', key)
+    el.addEventListener('blur', leave)
+    return () => {
+      el.removeEventListener('pointermove', move)
+      el.removeEventListener('pointerleave', leave)
+      el.removeEventListener('keydown', key)
+      el.removeEventListener('blur', leave)
+    }
+  }, [controller])
+  return side
+}
+
+/** A plot this wide, right of which the labels stand, holds the box's two full lines. */
+const TWO_LINES = 200
+
+/**
+ * The box of a narrow chart, two lines on the side away from the pointer, left of the labels'
+ * column and above the "+N more labels" button; the names in the chart move out of its way. The
+ * candle's high and low and how far the pointer is; with less room the high and the low alone.
+ */
+function NarrowPointer({ f, side }: { f: Figures; side: 'top' | 'bottom' }) {
+  const { store, controller } = useChart()
+  const at = useStore(store, (s) => s.crosshairPrice)
+  const close = useStore(store, (s) => s.latest?.bar.close ?? null)
+  const box = useRef<HTMLDivElement>(null)
+  const axis = controller.chart.priceScale('right').width()
+  const plot = controller.chart.chartElement().clientWidth - axis - controller.labels.room - 8
+  const pane = controller.chart.paneSize(0).height
+  const wide = plot >= TWO_LINES
+
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    const { offsetLeft: x, offsetTop, offsetWidth: w, offsetHeight: h } = el
+    // At the bottom the box hangs from its `top`.
+    const y = side === 'top' ? offsetTop : offsetTop - h
+    controller.labels.setReserved('pointer', [{ x, y, w, h }])
+    return () => controller.labels.setReserved('pointer', [])
+  }, [controller, side, wide])
+
+  return (
+    <div
+      ref={box}
+      data-testid="cell-pointer"
+      className="price pointer-events-none absolute left-1 z-10 rounded-md bg-chart-background/90 px-1.5 py-0.5 text-xs"
+      style={side === 'top' ? { top: 4 } : { top: pane - 32, transform: 'translateY(-100%)' }}
+    >
+      <p className={cn('whitespace-nowrap', !wide && 'flex flex-col')}>
+        <span>
+          <span className="text-muted-foreground">{label('high')}</span> {f.high}
+        </span>
+        <span className={wide ? 'ml-2' : undefined}>
+          <span className="text-muted-foreground">{label('low')}</span> {f.low}
+        </span>
+      </p>
+      {wide && at !== null && close !== null && (
+        <p className="whitespace-nowrap">Pointer {from(at, close, 'price')}</p>
+      )}
+    </div>
+  )
+}
+
 /**
  * A small grid chart's head: date, close, change and two levels, so that the candles keep their
- * room. The other figures of the candle and the pointer's price lie over the chart's top left while
- * it is pointed at, so the head's height never follows the pointer.
+ * room. The other figures of the candle and the pointer's price lie over the chart while it is
+ * pointed at, so the head's height never follows the pointer.
  */
 export function CompactCellReading({ head }: { head: HTMLElement }) {
+  useNamedLevels(2)
   const figures = useFigures(null)
   const widest = useWidest()
-  const { store } = useChart()
+  const { store, controller } = useChart()
   const pointing = useStore(store, (s) => s.crosshair !== null)
+  const side = usePointedSide()
+  // Read with each move of the pointer, which is when the box is drawn.
+  const narrow = pointing && controller.chart.chartElement().clientWidth < NARROW
   return (
     <>
       {createPortal(
@@ -316,7 +417,8 @@ export function CompactCellReading({ head }: { head: HTMLElement }) {
         </div>,
         head,
       )}
-      {pointing && figures && (
+      {narrow && side && figures && <NarrowPointer f={figures} side={side} />}
+      {pointing && !narrow && figures && (
         <div
           data-testid="cell-pointer"
           className="pointer-events-none absolute top-1 left-2 z-10 max-w-[75%] rounded-md bg-chart-background/90 px-2 py-0.5 text-xs"

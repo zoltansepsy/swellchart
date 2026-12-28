@@ -198,7 +198,7 @@ function NotesRow({
   return (
     <>
       {shown.map((w) => (
-        <WarningChip key={w.text} warning={w} action={action(w)} />
+        <WarningChip key={w.id ?? w.text} warning={w} action={action(w)} />
       ))}
       {live && (
         <>

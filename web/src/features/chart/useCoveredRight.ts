@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState, type RefObject } from 'react'
 
+import { PANEL } from '@/lib/panels'
 import { useUi } from '@/stores/ui'
 
 /** A screen narrower than a small phone beside a panel is left under it. */
@@ -12,13 +13,14 @@ export function coveredWidth(screen: { left: number; right: number }, edge: numb
   return screen.right - screen.left - covered < LEAST_WIDTH ? 0 : covered
 }
 
-/** The width in rem of the panel open over the right edge: the widths the shell gives them. */
-function usePanelRem(): number {
+/** The width in rem of the panel open over the right edge. */
+export function usePanelRem(): number {
   return useUi((s) => {
     if (s.layoutMode === 'phone') return 0
-    if (s.copilotOpen) return s.layoutMode === 'desktop' ? 28 : 24
+    if (s.copilotOpen)
+      return PANEL[s.layoutMode === 'desktop' ? 'copilotDesktop' : 'copilotTablet'].rem
     const details = s.layoutMode === 'desktop' ? s.inspectorOpen : s.sidePanel !== 'closed'
-    return details ? 20 : 0
+    return details ? PANEL.side.rem : 0
   })
 }
 

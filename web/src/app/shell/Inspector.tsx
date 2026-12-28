@@ -7,10 +7,12 @@ import { SelectionDetails } from '@/app/shell/SelectionDetails'
 import { Button } from '@/components/ui/button'
 import { useFocusToggleOnClose } from '@/hooks/useReturnFocus'
 import { useUi } from '@/stores/ui'
+import { PANEL } from '@/lib/panels'
+import { cn } from '@/lib/utils'
 
 /**
- * Desktop: the selected scenario, plan or gap, sliding over the chart's right edge so the chart
- * keeps its full size underneath (spec: Design principles, 1).
+ * Desktop: the selected scenario, plan or gap, sliding over the right edge (spec: Design
+ * principles, 1). The chart screen draws itself narrower beside it (`useCoveredRight`).
  */
 export function Inspector() {
   const open = useUi((s) => s.inspectorOpen)
@@ -25,7 +27,10 @@ export function Inspector() {
         <motion.aside
           ref={ref}
           aria-label="Details"
-          className="absolute inset-y-0 right-0 z-30 flex w-80 flex-col border-l bg-card"
+          className={cn(
+            'absolute inset-y-0 right-0 z-30 flex flex-col border-l bg-card',
+            PANEL.side.width,
+          )}
           initial={{ x: '100%' }}
           animate={{ x: 0 }}
           exit={{ x: '100%' }}

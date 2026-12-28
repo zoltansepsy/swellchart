@@ -45,6 +45,9 @@ interface Props {
   onHelp: (term: TermKey | null) => void
 }
 
+/** The list's old name, which still finds its switches. */
+const LIST = 'overlays'
+
 /** The words of the help panel, listed only once something is typed: there are many. */
 function HelpItems({ onSelect }: { onSelect: (term: TermKey | null) => void }) {
   const searching = useCommandState((s) => s.search.trim() !== '')
@@ -180,23 +183,23 @@ export default function CommandPalette({ search, onSearch, onAsk, onHelp }: Prop
           </CommandGroup>
         ) : null}
         <CommandGroup heading="Layers">
-          <CommandItem onSelect={() => run(toggleGaps)}>
+          <CommandItem keywords={[LIST]} onSelect={() => run(toggleGaps)}>
             CME gaps {showGaps ? 'off' : 'on'}
             <CommandShortcut>G</CommandShortcut>
           </CommandItem>
           {analysis && (
             <>
-              <CommandItem onSelect={() => run(toggleFvgs)}>
+              <CommandItem keywords={[LIST, 'FVG', 'FVGs']} onSelect={() => run(toggleFvgs)}>
                 Fair value gaps {showFvgs ? 'off' : 'on'}
                 <CommandShortcut>F</CommandShortcut>
               </CommandItem>
-              <CommandItem onSelect={() => run(toggleScenarios)}>
+              <CommandItem keywords={[LIST]} onSelect={() => run(toggleScenarios)}>
                 Wave counts {showScenarios ? 'off' : 'on'}
               </CommandItem>
             </>
           )}
           {connected && (
-            <CommandItem onSelect={() => run(togglePositions)}>
+            <CommandItem keywords={[LIST, 'positions']} onSelect={() => run(togglePositions)}>
               Your position {showPositions ? 'off' : 'on'}
             </CommandItem>
           )}
@@ -227,7 +230,11 @@ export default function CommandPalette({ search, onSearch, onAsk, onHelp }: Prop
         </CommandGroup>
         <CommandGroup heading="Swing points">
           {(['off', 'coarse', 'medium', 'fine'] as PivotChoice[]).map((choice) => (
-            <CommandItem key={choice} onSelect={() => run(() => setPivots(choice))}>
+            <CommandItem
+              key={choice}
+              keywords={[LIST, 'pivots']}
+              onSelect={() => run(() => setPivots(choice))}
+            >
               Swing points {choice}
               {pivots === choice && <Check className="ml-auto" aria-label="Selected" />}
             </CommandItem>

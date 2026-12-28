@@ -166,6 +166,8 @@ export class LabelLayer implements ISeriesPrimitive {
   private logo: Box | null = null
   /** A small chart of the grid: axis boxes and wave numbers, no names. */
   private quiet = false
+  /** The levels the head above a quiet chart names: only they and the price get an axis box. */
+  private named: readonly number[] = []
   private more: Box | null = null
   private reservedKey = ''
   /** What the column was laid out from (0 to 6), and what only moves things sideways (7 to 9). */
@@ -233,6 +235,13 @@ export class LabelLayer implements ISeriesPrimitive {
   setQuiet(quiet: boolean) {
     if (quiet === this.quiet) return
     this.quiet = quiet
+    this.changed()
+  }
+
+  /** What a quiet chart's head names, so that no figure on its axis stands without a name. */
+  setNamed(prices: readonly number[]) {
+    if (prices.join() === this.named.join()) return
+    this.named = prices
     this.changed()
   }
 
@@ -912,9 +921,16 @@ export class LabelLayer implements ISeriesPrimitive {
       context.textBaseline = 'middle'
       context.textAlign = 'left'
       const width = mediaSize.width - 2
+      const named = new Set(this.named.map((price) => this.axisText(price)))
       for (let i = 0; i < this.column.length; i++) {
         const slot = this.column.slots[i]!
-        const level = this.rows[slot.row]!.members[0]!
+        const row = this.rows[slot.row]!
+        const level = row.members[0]!
+        const unnamed =
+          this.quiet &&
+          !row.members.some((m) => m.kind === 'price') &&
+          !named.has(this.axisTexts[slot.row]!)
+        if (unnamed) continue
         const own = level.kind === 'own'
         // Square corners: a path for each box would cost more than all the rest of the axis.
         context.fillStyle = own ? this.tone(level.tone) : colors.background

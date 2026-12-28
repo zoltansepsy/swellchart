@@ -344,7 +344,8 @@ describe('a small phone pane', () => {
   const book = [
     level('long liquidation', 10, { rank: 1, keep: true, stays: true }),
     level('long stop', 30, { rank: 2, keep: true, stays: true }),
-    level('long entry', 48, { rank: 3, keep: true }),
+    // The farthest of them: an entry stays all the same.
+    level('long entry', 99, { rank: 3, keep: true, stays: true }),
     level('short entry', 52, { rank: 3, keep: true, warn: 'no stop' }),
     level('long take profit', 80, { rank: 3.5, keep: true }),
     level('short liquidation', 95, { rank: 1, keep: true, stays: true }),
@@ -353,7 +354,7 @@ describe('a small phone pane', () => {
     level('target', 60, { kind: 'count', rank: 9 }),
   ]
 
-  it('folds the farthest levels first, and keeps own stops, liquidations and warnings', () => {
+  it('folds the farthest levels first, and keeps own entries, stops, liquidations and warnings', () => {
     const { rows, out } = column(book, view(300, 200))
     expect(ids(out, rows).sort()).toEqual(
       [

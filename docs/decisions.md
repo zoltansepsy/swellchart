@@ -15,10 +15,12 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **The count in “Layers N on”** counts what draws something; the log scale is a setting and is not counted.
 - **Market mood words share one warning** (“Market mood: tense, crowded long”): the same kind of thing, one press,
   one card behind it.
-- **Small phone panes show six labels**, the nearest first. Your own stop and liquidation, the price and every
-  label with a warning are never folded away.
+- **Small phone panes show six labels**, the nearest first. Your own entry, stop and liquidation, the price and
+  every label with a warning are never folded away.
 - **Small grid cells show a short head** and the rest under the pointer. Both a narrow and a low cell count, so the
   threshold follows the cell and not the window.
+- **A narrow grid cell's pointer box is short** (high, low, pointer) and stands only in the chart pointed at: the
+  full box in all four covered their candles. Open and volume of a candle are read on the single chart.
 - **Zoom presses add up** also when they come faster than the chart draws, and each is one step (the drawn bar
   width was read one bar too wide, so a press after a redraw went further).
 - **No stray scrollbars:** the hidden news button and the hidden sentences of the rail and the panels stood outside

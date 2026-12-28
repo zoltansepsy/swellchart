@@ -8,6 +8,8 @@ import { label } from '@/features/help/terms'
 import type { Conflict } from '@/lib/analysis'
 
 export interface Warning {
+  /** Keeps a warning the same one while its words change; without it, the words say which it is. */
+  id?: string
   text: string
   detail: string
 }
@@ -128,6 +130,7 @@ export function phoneWarnings(i: WarningsInput): { warnings: Warning[]; notes: W
     ...(i.market.length > 0
       ? [
           {
+            id: 'mood',
             text: moodText(i.market),
             detail:
               i.market.length > 1
@@ -136,7 +139,9 @@ export function phoneWarnings(i: WarningsInput): { warnings: Warning[]; notes: W
           },
         ]
       : []),
-    ...(i.calendar ? [{ text: i.calendar, detail: 'Prices can move fast around a release.' }] : []),
+    ...(i.calendar
+      ? [{ id: 'calendar', text: i.calendar, detail: 'Prices can move fast around a release.' }]
+      : []),
     ...(i.trend?.oldSince
       ? [
           {

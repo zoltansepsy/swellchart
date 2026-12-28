@@ -214,7 +214,7 @@ price zone (`GET /zone-measure`); both only read. `test_road_map_store_pg.py` ne
 A size limit for the long side of Bitcoin, worked out once a day from Bitstamp BTC/USD daily closes
 (a trend score over four look-backs, lowered when price swings a lot). It is risk control: it changes
 no plan or size. It is shown by the chart header and on the Plans screen, as a strip under the daily
-and weekly chart (switch "Trend filter" in the chart overlays; a thin line is flat, a low bar half, a
+and weekly chart (switch "Trend filter" in the Layers menu; a thin line is flat, a low bar half, a
 high bar full), and on long plans: one line on a plan that has not ended when the filter is flat for the day the plan was made, and
 today's size limit by the suggested size. The past values are as computed now, so a changed setting or
 a corrected candle changes them. A changed limit sends a
@@ -237,7 +237,7 @@ one entry per item of a source (the same news from two sources is two entries, o
 `GET /news/marks?tf=` serves the marks of a chart. The
 app shows them in the drawer's News tab (desktop) and on `/news` (the market sheet leads there on a phone), with filters by
 topic and source, and names a source that is silent or cannot be read. The live chart (15m to 1d, not the grid or
-replay; switch "News" in the chart overlays) marks the headlines seen as they came out on hacks and outages, ETFs,
+replay; switch "News" in the Layers menu) marks the headlines seen as they came out on hacks and outages, ETFs,
 regulation and US macro, at the time the version that first said so was received: every source on 15m (the last 14 days) and 1h, official sources
 only on 4h and 1d. A click or tap on a mark shows its headlines; with the keyboard, the "News headlines in view" button
 after the chart does. Left of the first stored read the chart says that news marks start there.

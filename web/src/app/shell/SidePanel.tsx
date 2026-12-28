@@ -8,6 +8,8 @@ import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useFocusToggleOnClose } from '@/hooks/useReturnFocus'
 import { useUi } from '@/stores/ui'
+import { PANEL } from '@/lib/panels'
+import { cn } from '@/lib/utils'
 
 /** Tablet: one collapsible panel, Watchlist or Details, sliding over the chart's right edge. */
 export function SidePanel() {
@@ -21,7 +23,10 @@ export function SidePanel() {
         <motion.aside
           ref={ref}
           aria-label="Side panel"
-          className="absolute inset-y-0 right-0 z-30 flex w-80 flex-col border-l bg-card"
+          className={cn(
+            'absolute inset-y-0 right-0 z-30 flex flex-col border-l bg-card',
+            PANEL.side.width,
+          )}
           initial={{ x: '100%' }}
           animate={{ x: 0 }}
           exit={{ x: '100%' }}

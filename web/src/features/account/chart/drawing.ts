@@ -106,7 +106,7 @@ export function positionLevels(positions: readonly ChartPosition[], o: DrawOptio
         rank: RANK[part],
         // The two take profits the price gets to first; entry, stop and liquidation always.
         keep: part !== 'tp' || n < 2,
-        stays: part === 'stop' || part === 'liq',
+        stays: part !== 'tp',
         group: `${p.symbol}:${p.position_idx}`,
         fold: part === 'tp',
         line,

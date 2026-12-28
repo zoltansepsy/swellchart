@@ -39,7 +39,7 @@ const SAME_SPOT = 20
 /**
  * A pane narrower and lower than this, as on a small phone, shows few labels: the candles would
  * stand behind them. The ones farthest from the price go into "+n more labels" first; one's own
- * stop and liquidation, the price and every label with a warning stay.
+ * entry, stop and liquidation, the price and every label with a warning stay.
  */
 export const SMALL_WIDTH = 420
 export const SMALL_HEIGHT = 240

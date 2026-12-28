@@ -519,19 +519,23 @@ shell, the banner about old data (the rows start below it). Above the chart:
 - A grid chart has its own head (candle length, Main, next move, disagreement, reading); above the four stand the
   market row and the warnings once. A cell under 600 px wide or 280 px high has a short head: date, close, change
   and two levels; the candle's other figures and the pointer's price lie over its top left while it is pointed at.
-  The head's height never follows the pointer.
+  The head's height never follows the pointer. Under 450 px of width that box stands only in the chart being pointed
+  at (not in the ones whose crosshair follows), on the half away from the pointer: the candle's high and low and how
+  far the pointer is from the price, or the high and low alone where the plot is very narrow; names under it move or
+  fold until it goes. A quiet chart boxes on its axis only the price and the levels its head names.
 
 **Layers.** “Layers N on” in the market row lists what can be drawn: each with a sample, its name, its hint and a
 switch (CME gaps, fair value gaps, wave counts, your position, road map, trend filter, releases, news), then the
 swing points, the log scale and “What is on the chart now”. A phone has the same list in its Market sheet. What
-only Bitcoin has is not offered for other coins.
+only Bitcoin has is not offered for other coins. The number counts what can draw on the chart on screen: the four
+charts and a replay draw the wave counts and the log scale alone, and say so at the head of the list.
 
 **Open panels.** The inspector, the tablet's side panel and the Copilot slide over the screen; the chart screen is
 drawn that much narrower, so that its rows, the price axis and the names stay beside the panel. Where less than
 360 px would be left, the panel lies over the chart.
 
 **A small phone.** A price pane under 420 px wide and 240 px high shows at most six labels in the column: the levels
-farthest from the price go into “+n more labels” first; your own stop and liquidation, the price and labels with a
+farthest from the price go into “+n more labels” first; your own entry, stop and liquidation, the price and labels with a
 warning stay.
 
 These rows read the same figures as the phone's, from one place.

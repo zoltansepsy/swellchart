@@ -12,6 +12,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/
 import { useOpenerOrToggleOnClose, useReturnFocus } from '@/hooks/useReturnFocus'
 import { useCopilot } from '@/stores/copilot'
 import { reloadPage } from '@/lib/reload'
+import { PANEL } from '@/lib/panels'
 import { useUi } from '@/stores/ui'
 
 // The chat and the markdown library load on first use.
@@ -119,7 +120,7 @@ function SidePanelSurface({ mode }: { mode: 'desktop' | 'tablet' }) {
         <motion.aside
           ref={ref}
           aria-label="Copilot"
-          className={`absolute inset-y-0 right-0 z-40 flex flex-col border-l bg-card ${mode === 'desktop' ? 'w-112' : 'w-96'}`}
+          className={`absolute inset-y-0 right-0 z-40 flex flex-col border-l bg-card ${PANEL[mode === 'desktop' ? 'copilotDesktop' : 'copilotTablet'].width}`}
           initial={{ x: '100%' }}
           animate={{ x: 0 }}
           exit={{ x: '100%' }}
