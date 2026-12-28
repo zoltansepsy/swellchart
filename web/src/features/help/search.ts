@@ -8,6 +8,7 @@ type Texts = Record<TermKey, TermText>
 const NAMES: Partial<Record<TermKey, string>> = {
   approx: '≈ (about)',
   change: 'Price change',
+  'different-ways': 'Two candle lengths point different ways',
 }
 
 export function termName(key: TermKey): string {
@@ -30,14 +31,16 @@ export const ALIASES: Partial<Record<TermKey, readonly string[]>> = {
   'price-difference': ['basis', 'premium'],
   swing: ['pivot', 'pivots'],
   layers: ['overlays'],
+  candle: ['color', 'colour'],
+  plan: ['plan'],
   'wave-count': ['scenario', 'Elliott wave'],
   'main-count': ['leading count', 'top count'],
   ranking: ['confidence', 'likelihood', 'relative likelihood', 'probability'],
   calibrated: ['calibration', 'hit rate'],
   invalid: ['Inv', 'invalidation'],
-  target: ['T1', 'T2', 'T3', 'price target'],
+  target: ['T1', 'T2', 'T3', 'TP1', 'TP2', 'TP3', 'price target'],
   'different-ways': ['conflict'],
-  'cme-gap': ['gap'],
+  'cme-gap': ['gap', 'weekend gap'],
   'fair-value-gap': ['FVG', 'imbalance'],
   'long-short': ['long', 'short'],
   stop: ['SL', 'stop loss'],
@@ -50,7 +53,7 @@ export const ALIASES: Partial<Record<TermKey, readonly string[]>> = {
   funding: ['funding rate'],
   equity: ['balance', 'account size'],
   'against-trend': ['counter-trend'],
-  unrealised: ['PnL', 'P&L', 'profit and loss'],
+  unrealised: ['unrealized', 'PnL', 'P&L', 'P/L', 'profit and loss'],
   'your-entry': ['Bybit entry'],
   'your-stop': ['Bybit stop'],
   'your-take-profit': ['TP', 'Bybit TP'],
@@ -70,29 +73,60 @@ export const ALIASES: Partial<Record<TermKey, readonly string[]>> = {
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
+/** A hyphen, a slash, a colon and a space are the same to a search. */
+const plain = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[-/:\s]+/g, ' ')
+    .trim()
+
+const namesOf = (key: TermKey) => [termName(key), ...(ALIASES[key] ?? [])].map(plain)
+
+/** One letter wrong, missing or too many, at most. */
+function oneOff(a: string, b: string): boolean {
+  if (Math.abs(a.length - b.length) > 1) return false
+  let i = 0
+  while (i < a.length && a[i] === b[i]) i++
+  const rest = (s: string, skip: number) => s.slice(i + skip)
+  return rest(a, 1) === rest(b, 1) || rest(a, 1) === rest(b, 0) || rest(a, 0) === rest(b, 1)
+}
+
 /**
- * The terms that answer a search, best first: the word itself, then its beginning, then a word
- * inside it, then the explanations. Two letters or fewer only match a name from its start.
+ * The terms that answer a search, best first: the word itself (or without its plural "s"), then
+ * the beginning of a name, then a word inside it, then the explanations. Two letters or fewer only
+ * match a name from its start. Where nothing matches, one typing error is allowed in longer names.
  */
 export function searchTerms(query: string, texts?: Texts): TermKey[] {
-  const q = query.trim().toLowerCase()
+  const q = plain(query)
   if (q === '') return []
-  const word = new RegExp(`(^|[^a-z0-9])${escape(q)}`, 'i')
+  const one = q.length > 2 && q.endsWith('s') ? q.slice(0, -1) : q
+  const word = new RegExp(`(^|[^a-z0-9])${escape(q)}`)
   const rank = (key: TermKey): number => {
-    const names = [termName(key), ...(ALIASES[key] ?? [])].map((n) => n.toLowerCase())
+    const names = namesOf(key)
     if (names.includes(q)) return 0
-    if (names.some((n) => n.startsWith(q))) return 1
+    if (names.includes(one)) return 1
+    if (names.some((n) => n.startsWith(q))) return 2
+    if (names.some((n) => n.startsWith(one))) return 3
     if (q.length < 3) return 9
-    if (names.some((n) => word.test(n))) return 2
-    if (names.some((n) => n.includes(q))) return 3
+    if (names.some((n) => word.test(n))) return 4
+    if (names.some((n) => n.includes(q))) return 5
     const text = texts?.[key]
-    return text && (word.test(text.hint) || word.test(text.more ?? '')) ? 4 : 9
+    return text && (word.test(plain(text.hint)) || word.test(plain(text.more ?? ''))) ? 6 : 9
   }
-  return KEYS.map((key) => [rank(key), key] as const)
+  const found = KEYS.map((key) => [rank(key), key] as const)
     .filter(([r]) => r < 9)
     .sort((a, b) => a[0] - b[0])
     .map(([, key]) => key)
+  if (found.length > 0) return found
+  return KEYS.filter((key) =>
+    namesOf(key)
+      .flatMap((name) => [name, ...name.split(' ')])
+      .some((name) => name.length >= 5 && oneOff(q, name)),
+  )
 }
+
+/** Patterns the app looks for only when an admin switched them on: there may be nothing to show. */
+export const NOT_SHOWN: readonly TermKey[] = ['diagonal', 'combination']
 
 const PATHS: [string, Screen][] = [
   ['/chart', 'chart'],
@@ -133,7 +167,12 @@ export const SCREEN_INFO: Record<Screen, { name: string; path: string; expect: s
     path: '/gaps',
     expect: 'With no open or matching gap, the word may not be on it.',
   },
-  news: { name: 'News', path: '/news', expect: 'Headlines appear as they come out.' },
+  news: {
+    name: 'News',
+    path: '/news',
+    expect:
+      'Headlines can appear some minutes after they come out; how soon depends on the source.',
+  },
   'road-maps': {
     name: 'Road maps',
     path: '/road-maps',
@@ -172,7 +211,7 @@ export const FIRST: Record<Screen, readonly TermKey[]> = {
   backtests: ['backtest', 'won', 'average-result', 'worst-drop', 'r', 'cases'],
   bybit: ['your-entry', 'your-stop', 'your-liquidation', 'mark-price', 'unrealised', 'at-risk'],
   settings: ['equity', 'planned-risk', 'leverage', 'liquidation', 'reward-to-risk', 'ranking'],
-  'market-cap': ['market-cap', 'timeframe'],
+  'market-cap': ['market-cap'],
 }
 
 /** The words of a screen: the first ones, then the rest. */

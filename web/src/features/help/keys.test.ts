@@ -20,6 +20,23 @@ describe('the keyboard list', () => {
     for (const key of Object.keys(overlays)) expect(listed).toContain(key.toUpperCase())
   })
 
+  it('has no key in the handler that the list does not know of', () => {
+    const { timeframes, cycle, overlays, help } = KEY_BINDINGS
+    const known = new Set<string>([
+      ...timeframes,
+      ...Object.keys(cycle),
+      ...Object.keys(overlays),
+      ...Object.keys(overlays).map((key) => key.toUpperCase()),
+      help,
+    ])
+    const printable = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i))
+    const named = ['Enter', 'Escape', 'Tab', 'Backspace', 'Delete', 'Home', 'End', 'PageUp']
+    const arrows = ['PageDown', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'F1', 'F2']
+    for (const key of [...printable, ...named, ...arrows]) {
+      expect(shortcutFor(press(key)) !== null, key).toBe(known.has(key))
+    }
+  })
+
   it.each([
     ['cursor', 'ArrowLeft', false],
     ['pan', 'ArrowRight', true],

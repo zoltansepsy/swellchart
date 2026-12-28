@@ -7,7 +7,7 @@ export const EXAMPLES: Partial<Record<TermKey, string>> = {
     'A stop of 98,050 on the perpetual, with the perpetual 50 above spot, is drawn on a spot chart as ≈ 98,000.',
   'price-difference': 'Spot at 100,000 and the perpetual at 100,050: the difference is 50.',
   ranking:
-    'Three counts with 45%, 35% and 20%: the first is ranked ahead of the others. None of these says how often a count comes true.',
+    'Three counts with 14%, 9% and 6%: the first is ranked ahead of the others. None of these says how often a count comes true.',
   filled:
     'A gap from 90,000 to 92,000, with price back down from above as far as 91,000, is 50% filled.',
   away: 'Price at 100,000 and a level at 95,000: the level is 5% away, ↓.',
@@ -24,7 +24,7 @@ export const EXAMPLES: Partial<Record<TermKey, string>> = {
     'Two plans that risk $100 each and a position with $150 at risk add up to $350.',
   'long-to-short': '1.50 means three accounts bet on a rise for every two that bet on a fall.',
   'size-limit': 'A size limit of 60% on $10,000 allows a long position of up to $6,000.',
-  won: 'Of 10 closed trades, 4 ended in profit: share won 40%.',
+  won: 'Of 10 closed trades, 4 reached target 1 before the stop: share won 40%.',
   'average-result': 'Three trades of +2, −1 and −1 times the risk average 0: nothing won or lost.',
   'result-per-plan':
     'Four plans: one made +2, one lost −1 and two never filled. Result per plan: +0.25.',

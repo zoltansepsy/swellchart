@@ -102,3 +102,25 @@ describe('terms', () => {
     expect(unused).toEqual([])
   })
 })
+
+/** Sentences the review of the panel corrected, each against what the app does. */
+describe('what the texts say', () => {
+  const text = (key: TermKey) => `${TERM_TEXTS[key].hint} ${TERM_TEXTS[key].more ?? ''}`
+
+  it.each<[TermKey, string]>([
+    ['times', 'unless UTC stands beside them'],
+    ['furthest-away', 'how far price went the other way'],
+    ['ranking', 'an average one has about 5%'],
+    ['fair-value-gap', 'the app marks them on Bitcoin only'],
+    ['change', 'since the last price before a pause'],
+    ['price-now', 'CME prices reach the app hours late'],
+    ['cme', 'a pause of 2 minutes on weekdays and of 2 hours on Saturday'],
+    ['portfolio-guard', 'is counted once'],
+  ])('%s', (key, words) => {
+    expect(text(key)).toContain(words)
+  })
+
+  it('counts a closed trade as won by target 1, not by profit', () => {
+    expect(EXAMPLES.won).toContain('reached target 1 before the stop')
+  })
+})

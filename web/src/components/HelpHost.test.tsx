@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect } from 'react'
-import { useBlocker, useLocation, useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useShortcuts } from '@/app/useShortcuts'
@@ -14,6 +14,7 @@ import { useUi } from '@/stores/ui'
 import { resetStores } from '@/test/fixtures'
 import { setViewport } from '@/test/media'
 import { Providers } from '@/test/Providers'
+import { UnsavedChangesGuard } from '@/features/settings/form/UnsavedChangesGuard'
 
 // Loaded here first: on a busy machine the first load takes more than a query's one second.
 beforeAll(async () => {
@@ -30,30 +31,26 @@ afterEach(() => vi.restoreAllMocks())
 
 let go: ReturnType<typeof useNavigate>
 
-function Where({ block }: { block?: boolean }) {
+function Where({ guard }: { guard?: boolean }) {
   useShortcuts()
   const navigate = useNavigate()
   useEffect(() => {
     go = navigate
   })
-  const blocker = useBlocker(
-    ({ currentLocation, nextLocation }) =>
-      block === true && currentLocation.pathname !== nextLocation.pathname,
-  )
   const { pathname, search } = useLocation()
   return (
     <main id="main" tabIndex={-1}>
       <p data-testid="where">{pathname + search}</p>
-      <p data-testid="blocked">{blocker.state}</p>
       <Hint term="stop">Stop</Hint>
+      {guard && <UnsavedChangesGuard dirty section="the form" />}
     </main>
   )
 }
 
-function app(path = '/plans?x=1', block = false) {
+function app(path = '/plans?x=1', guard = false) {
   return render(
     <Providers path={path}>
-      <Where block={block} />
+      <Where guard={guard} />
       <HelpHost />
       <CommandPaletteHost />
     </Providers>,
@@ -151,16 +148,6 @@ describe('the help panel', () => {
     expect(where()).toBe('/news')
   })
 
-  it('leaves unsaved changes alone', async () => {
-    app('/settings', true)
-    act(() => showHelp('received'))
-    const help = await panel()
-    await userEvent.click(await within(help).findByRole('button', { name: 'Show me' }))
-    await gone()
-    expect(where()).toBe('/settings')
-    expect(screen.getByTestId('blocked')).toHaveTextContent('blocked')
-  })
-
   it('is closed by the back button on a phone, and the screen stays', async () => {
     setViewport({ width: 390, height: 844, coarse: true })
     app('/chart')
@@ -195,6 +182,68 @@ describe('the help panel', () => {
     await waitFor(() => expect(where()).toBe('/news'))
     await act(() => go(-1))
     expect(where()).toBe('/plans')
+  })
+
+  it('leaves the history as it was after Show me and "Keep editing" on a phone', async () => {
+    setViewport({ width: 390, height: 844, coarse: true })
+    app('/chart', true)
+    // The guard asks on leaving /settings, so it is only reached once.
+    await act(() => go('/chart?a=1'))
+    await act(() => go('/settings'))
+    await userEvent.click(screen.getByRole('button', { name: 'Discard changes' }))
+    act(() => showHelp('received'))
+    const help = await panel()
+    await userEvent.click(await within(help).findByRole('button', { name: 'Show me' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Keep editing' }))
+    await gone()
+    expect(where()).toBe('/settings')
+    // One press of back is one screen back, with the guard's question.
+    await act(() => go(-1))
+    await userEvent.click(await screen.findByRole('button', { name: 'Discard changes' }))
+    expect(where()).toBe('/chart?a=1')
+  })
+
+  it('does not stay on its entry after "forward" or a reload', async () => {
+    setViewport({ width: 390, height: 844, coarse: true })
+    app('/chart')
+    await act(() => go('/plans'))
+    act(() => showHelp())
+    await panel()
+    await userEvent.keyboard('{Escape}')
+    await gone()
+    await act(() => go(1))
+    await act(() => go(-1))
+    expect(where()).toBe('/chart')
+  })
+
+  it('offers no copilot behind another window', async () => {
+    const dialog = document.body.appendChild(document.createElement('div'))
+    dialog.dataset.slot = 'dialog-content'
+    app()
+    act(() => showHelp('liquidation'))
+    const help = await panel()
+    expect(
+      await within(help).findByText('Close this window to ask the copilot.'),
+    ).toBeInTheDocument()
+    expect(within(help).queryByRole('button', { name: /Ask the copilot/ })).toBeNull()
+    dialog.remove()
+  })
+
+  it('leaves the keyboard list out on a phone', async () => {
+    setViewport({ width: 390, height: 844, coarse: true })
+    app()
+    act(() => showHelp())
+    const help = await panel()
+    await within(help).findByText('All words')
+    expect(within(help).queryByRole('button', { name: /^Keyboard/ })).toBeNull()
+  })
+
+  it.each(['diagonal', 'combination'] as const)('has no Show me for %s', async (term) => {
+    app()
+    act(() => showHelp(term))
+    const help = await panel()
+    await within(help).findByText(/only if an admin has switched it on/)
+    expect(within(help).queryByRole('button', { name: 'Show me' })).toBeNull()
   })
 
   it('opens at a word chosen in the palette', async () => {

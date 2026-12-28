@@ -12,7 +12,7 @@ import {
 } from './search'
 import { TERM_TEXTS } from './termTexts'
 import { SHOW_VIEW_SETTING } from '@/features/settings/personalFields'
-import type { TermKey } from './terms'
+import type { Screen, TermKey } from './terms'
 
 describe('help search', () => {
   it.each<[string, TermKey]>([
@@ -28,6 +28,39 @@ describe('help search', () => {
     ['implied volatility', 'expected-swings'],
   ])('finds %s', (query, term) => {
     expect(searchTerms(query, TERM_TEXTS)[0]).toBe(term)
+  })
+
+  it.each<[string, TermKey]>([
+    ['wave counts', 'wave-count'],
+    ['targets', 'target'],
+    ['plans', 'plan'],
+    ['gaps', 'cme-gap'],
+    ['stops', 'stop'],
+    ['scenarios', 'wave-count'],
+    ['FVGs', 'fair-value-gap'],
+    ['drawdowns', 'worst-drop'],
+    ['liquidaton', 'liquidation'],
+    ['levrage', 'leverage'],
+    ['weekend gap', 'cme-gap'],
+    ['TP1', 'target'],
+    ['unrealized', 'unrealised'],
+    ['color', 'candle'],
+    ['R/R', 'reward-to-risk'],
+    ['stop-loss', 'stop'],
+    ['win-rate', 'won'],
+    ['two candle lengths point different ways', 'different-ways'],
+  ])('puts the right word first for %s', (query, term) => {
+    expect(searchTerms(query, TERM_TEXTS)[0]).toBe(term)
+  })
+
+  it('lists on a screen what the screen has', () => {
+    const words = (at: Screen) => {
+      const { first, rest } = onScreen(at, TERM_TEXTS)
+      return [...first, ...rest]
+    }
+    expect(words('road-maps')).toContain('cme-gap')
+    expect(words('plans')).toEqual(expect.arrayContaining(['wave-count', 'degree']))
+    expect(words('market-cap')).not.toContain('timeframe')
   })
 
   it('finds every term by its own name', () => {

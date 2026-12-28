@@ -1,6 +1,6 @@
 import { ArrowLeft, Bot, ChevronRight, Search } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { useLocation, useNavigate } from 'react-router'
+import { useLocation } from 'react-router'
 
 import { useIsPhone } from '@/app/layout'
 import { ErrorState } from '@/components/ErrorState'
@@ -13,6 +13,7 @@ import { appKeys, chartKeys, type KeyLine } from '@/features/help/keys'
 import { loadTermTexts } from '@/features/help/loadTermTexts'
 import {
   KEYS,
+  NOT_SHOWN,
   onScreen,
   SCREEN_INFO,
   screenOf,
@@ -77,7 +78,15 @@ function ask(question: string) {
   useUi.getState().setCopilotOpen(true)
 }
 
+const OTHER_DIALOG =
+  '[data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-bottom-sheet]'
+
 function AskButton({ question, children }: { question: string; children: ReactNode }) {
+  // Beside a dialog the copilot would open behind it, where nothing can be pressed.
+  const phone = useIsPhone()
+  if (!phone && document.querySelector(OTHER_DIALOG)) {
+    return <p className="text-muted-foreground">Close this window to ask the copilot.</p>
+  }
   return (
     <Button variant="outline" className="min-h-10 self-start" onClick={() => ask(question)}>
       <Bot aria-hidden />
@@ -87,6 +96,7 @@ function AskButton({ question, children }: { question: string; children: ReactNo
 }
 
 function Start({ texts }: { texts: Texts }) {
+  const phone = useIsPhone()
   const screen = screenOf(useLocation().pathname)
   const { first, rest } = onScreen(screen, texts)
   const groups = new Map<TermGroup, TermKey[]>()
@@ -146,12 +156,14 @@ function Start({ texts }: { texts: Texts }) {
           <Words keys={keys} texts={texts} />
         </Fold>
       ))}
-      <Fold id="help-keys" title="Keyboard" pro="closed">
-        <div className="text-sm">
-          <Keys title="Anywhere" lines={appKeys()} />
-          <Keys title="With the chart in focus" lines={Object.values(chartKeys)} />
-        </div>
-      </Fold>
+      {!phone && (
+        <Fold id="help-keys" title="Keyboard" pro="closed">
+          <div className="text-sm">
+            <Keys title="Anywhere" lines={appKeys()} />
+            <Keys title="With the chart in focus" lines={Object.values(chartKeys)} />
+          </div>
+        </Fold>
+      )}
     </>
   )
 }
@@ -159,7 +171,6 @@ function Start({ texts }: { texts: Texts }) {
 function Word({ term, texts }: { term: TermKey; texts: Texts }) {
   const { hint, more, related, used } = texts[term]
   const location = useLocation()
-  const navigate = useNavigate()
   const phone = useIsPhone()
   const heading = useRef<HTMLHeadingElement>(null)
   const name = termName(term)
@@ -177,10 +188,7 @@ function Word({ term, texts }: { term: TermKey; texts: Texts }) {
       useUi.getState().setCopilotOpen(false)
     }
     if (target === here) return closeHelp()
-    // Takes the place of the panel's own history entry, so that back returns to where it was.
-    const replace = (location.state as { help?: boolean } | null)?.help === true
-    closeHelp('main', true)
-    void navigate(info.path, { replace })
+    closeHelp('main', info.path)
   }
 
   return (
@@ -220,7 +228,7 @@ function Word({ term, texts }: { term: TermKey; texts: Texts }) {
         </div>
       )}
       {/* A word that stands everywhere has no screen to go to. */}
-      {used.length < Object.keys(SCREEN_INFO).length && (
+      {used.length < Object.keys(SCREEN_INFO).length && !NOT_SHOWN.includes(term) && (
         <div className="flex flex-col gap-1">
           <Button className="min-h-10 self-start" onClick={show}>
             Show me

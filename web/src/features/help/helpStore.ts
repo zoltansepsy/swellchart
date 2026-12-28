@@ -16,8 +16,8 @@ interface HelpState {
   /** What had the focus before, to give it back. */
   from: HTMLElement | null
   focus: HelpFocus
-  /** The panel closes because of a navigation, which takes care of the history itself. */
-  navigating: boolean
+  /** Where to go once the panel is closed and its history entry is gone ("Show me"). */
+  then: string | null
   /**
    * The way from a hint to the panel. Without an opener a hint shows no "More in Help" link, so
    * the panel's host registers itself here.
@@ -30,7 +30,7 @@ export const useHelp = create<HelpState>(() => ({
   term: null,
   from: null,
   focus: 'back',
-  navigating: false,
+  then: null,
   opener: null,
 }))
 
@@ -41,12 +41,12 @@ export function showHelp(term: TermKey | null = null, from?: HTMLElement | null)
     open: true,
     term,
     focus: 'back',
-    navigating: false,
+    then: null,
     // Asked again while open: the way back stays the first one.
     ...(open ? {} : { from: from ?? (active instanceof HTMLElement ? active : null) }),
   })
 }
 
-export function closeHelp(focus: HelpFocus = 'back', navigating = false) {
-  useHelp.setState({ open: false, focus, navigating })
+export function closeHelp(focus: HelpFocus = 'back', then: string | null = null) {
+  useHelp.setState({ open: false, focus, then })
 }

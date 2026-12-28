@@ -125,7 +125,7 @@ export function Hint({ term, live, children, name, bare, flow, className }: Hint
       <button
         ref={button}
         type="button"
-        data-hint
+        data-hint={term}
         aria-label={`What is ${spoken(title)}?`}
         aria-haspopup="dialog"
         aria-expanded={open}

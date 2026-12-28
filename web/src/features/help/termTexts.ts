@@ -59,13 +59,13 @@ function group<K extends TermKey>(name: TermGroup, rows: Record<K, Row>): Record
 const PRICE_AND_CHART = group('Price and chart', {
   'price-now': {
     hint: 'The last price traded on this market.',
-    more: 'It changes all the time while the market is live. If no new price arrives, the app says since when.',
+    more: 'It changes all the time while the market is live. If no new price arrives, the app says since when. CME prices reach the app hours late; the app then says how late.',
     used: ['chart'],
     related: ['stale', 'change'],
   },
   change: {
     hint: 'How far price is from the end of the candle before this one.',
-    more: 'On the 1 day chart that is the change since 00:00 UTC. On the 1 hour chart it is the change in this hour.',
+    more: 'On the 1 day chart that is the change since 00:00 UTC, or since the last price before a pause of the market. On the 1 hour chart it is the change in this hour.',
     used: ['chart'],
     related: ['price-now', 'candle'],
   },
@@ -78,7 +78,7 @@ const PRICE_AND_CHART = group('Price and chart', {
   timeframe: {
     hint: 'How much time one candle covers.',
     more: 'Short candles show detail, long candles show the big picture. The app reads each length on its own, so the readings can differ.',
-    used: ['chart', 'counts', 'plans', 'gaps', 'backtests', 'settings', 'market-cap', 'road-maps'],
+    used: ['chart', 'counts', 'plans', 'gaps', 'backtests', 'settings', 'road-maps'],
     related: ['candle', 'different-ways'],
   },
   open: { hint: 'The first price of this candle.', used: ['chart'], related: ['candle'] },
@@ -115,7 +115,7 @@ const PRICE_AND_CHART = group('Price and chart', {
   },
   cme: {
     hint: 'Contracts on the price, traded at the Chicago exchange CME. It pauses at set times, and its chart can have gaps there.',
-    more: "Shares, gold and oil contracts still close at weekends and for an hour each day. Bitcoin contracts trade around the clock since 29 May 2026, with two short pauses. The app's CME prices arrive hours late, and it says how late.",
+    more: "Shares, gold and oil contracts still close at weekends and for an hour each day. Bitcoin contracts have traded around the clock since 29 May 2026, with a pause of 2 minutes on weekdays and of 2 hours on Saturday. The app's CME prices arrive hours late, and it says how late.",
     used: ['chart', 'gaps', 'settings'],
     related: ['cme-gap', 'late-data'],
   },
@@ -190,7 +190,7 @@ const PRICE_AND_CHART = group('Price and chart', {
     related: ['cme', 'stale'],
   },
   times: {
-    hint: 'Clock times are your local time. A day on the daily chart starts at 00:00 UTC.',
+    hint: 'Clock times are your local time, unless UTC stands beside them. A day on the daily chart starts at 00:00 UTC.',
     used: EVERYWHERE,
   },
   view: {
@@ -204,7 +204,7 @@ const WAVE_COUNTS = group('Wave counts', {
   'wave-count': {
     hint: 'A way to read the chart: it splits the moves into numbered waves.',
     more: 'The method is called Elliott waves. It says that moves come in fives and corrections in threes. Many readings fit the same chart, so the app ranks several. It is a map, not a forecast.',
-    used: ['counts', 'chart', 'settings', 'road-maps'],
+    used: ['counts', 'chart', 'settings', 'road-maps', 'plans'],
     related: ['main-count', 'impulse', 'zigzag', 'wave-number'],
   },
   'whole-count': {
@@ -245,13 +245,13 @@ const WAVE_COUNTS = group('Wave counts', {
   },
   diagonal: {
     hint: 'A five-wave move whose waves overlap, like a wedge.',
-    more: 'It can stand at the start or at the end of a larger move.',
+    more: 'It can stand at the start or at the end of a larger move. The app looks for this pattern only if an admin has switched it on.',
     used: ['counts', 'chart', 'settings'],
     related: ['impulse'],
   },
   combination: {
     hint: 'Two or three corrections in a row.',
-    more: 'It mostly moves sideways and takes time.',
+    more: 'It mostly moves sideways and takes time. The app looks for this pattern only if an admin has switched it on.',
     used: ['counts', 'chart', 'settings'],
     related: ['zigzag', 'flat'],
   },
@@ -264,12 +264,12 @@ const WAVE_COUNTS = group('Wave counts', {
   degree: {
     hint: 'How large the wave is, from Cycle (years) down to Minuette (hours).',
     more: 'A large wave is made of smaller ones.',
-    used: ['counts', 'settings'],
+    used: ['counts', 'settings', 'plans'],
     related: ['wave-number', 'count-tree'],
   },
   ranking: {
     hint: 'Compares the counts with each other. It is not the chance that a count comes true.',
-    more: 'All counts of one candle length share 100%. So 35% means: ranked clearly before the others. It does not mean that it works 35 times out of 100.',
+    more: 'All counts of one candle length share 100%. The app keeps up to 20 counts, so an average one has about 5%. So 15% means: ranked clearly before the others. It does not mean that it works 15 times out of 100.',
     used: ['chart', 'counts', 'plans', 'road-maps', 'settings', 'backtests'],
     related: ['main-count', 'calibrated', 'score'],
   },
@@ -353,12 +353,12 @@ const GAPS = group('Gaps', {
   'cme-gap': {
     hint: 'The CME paused and went on at another price. The area in between was skipped.',
     more: 'Some traders expect price to come back and fill it. It does not have to. "How often they fill" shows what happened to earlier gaps.',
-    used: ['gaps', 'chart', 'counts', 'settings'],
+    used: ['gaps', 'chart', 'counts', 'settings', 'road-maps'],
     related: ['filled', 'fill-rate', 'cme'],
   },
   'fair-value-gap': {
     hint: 'Price moved so fast that three candles left an area between them.',
-    more: 'Traders watch such areas as possible places to pause. They appear on every market, not only on the CME.',
+    more: 'Traders watch such areas as possible places to pause. They can appear on any market; the app marks them on Bitcoin only.',
     used: ['gaps', 'chart', 'counts', 'settings'],
     related: ['cme-gap'],
   },
@@ -401,7 +401,7 @@ const GAPS = group('Gaps', {
   },
   'furthest-away': {
     hint: 'How far price moved away before it came back, or so far if the gap is still open.',
-    more: 'Shows how long and how deep one would have had to wait.',
+    more: 'Shows how far price went the other way in the meantime.',
     used: ['gaps'],
     related: ['filled'],
   },
@@ -543,6 +543,7 @@ const PLANS_AND_MONEY = group('Plans and money', {
   },
   'portfolio-guard': {
     hint: 'Adds up the risk of your armed and taken plans and your open positions, and warns above your limit.',
+    more: 'A position matched with a plan is counted once.',
     used: ['plans', 'settings'],
     related: ['at-risk', 'plan-status'],
   },
