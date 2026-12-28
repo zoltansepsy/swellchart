@@ -19,6 +19,8 @@ import type {
   NewsSource,
   NewsSourceState,
 } from '@/lib/news'
+import { movesKey } from '@/features/news/moves/api'
+import { seedMoves } from '@/test/moveFixtures'
 
 export const AS_OF = '2026-12-21T15:00:00Z'
 const ALL: NewsFilter = { topic: null, source: null }
@@ -197,6 +199,8 @@ export function seedNews(
   { filter = ALL, limit = SCREEN_LIMIT }: { filter?: NewsFilter; limit?: number } = {},
 ) {
   client.setQueryData(newsKey(filter, limit), { pages: [page], pageParams: [undefined] })
+  // The News screen's number on the tab: no sudden move, unless seeded already.
+  if (!client.getQueryData(movesKey)) seedMoves(client)
 }
 
 export function seedPanelNews(client: QueryClient, page?: NewsPage) {

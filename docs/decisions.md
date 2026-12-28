@@ -3,6 +3,17 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-28 · Sudden moves in the app (#140)
+
+- **Their own tab of the News screen** (the owner's choice over mixing them into the headlines): a move is not a
+  headline, and putting it between them would read as if one of them caused it.
+- **Today and all times are those of the browser**, as everywhere in the app. The Telegram message uses the time zone
+  of the alert settings, which can differ.
+- **"Show on chart" opens the market on 15m** at its newest candles. Opening the chart at a past time needs work of
+  its own.
+- **One move a line, opened in place**, with the same sentences as the Telegram message, so the two never disagree.
+- **The message links to the move** (`/news?move=<id>`). Messages already sent keep their link to the chart.
+
 ## 2026-12-28 · Tree News in the news list (#140)
 
 - **Posts in a row fold into one line** (the owner's choice over showing every post): official bodies and the feeds

@@ -6,7 +6,6 @@ from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
-from urllib.parse import quote
 from uuid import UUID
 
 import pytest
@@ -83,7 +82,6 @@ class World:
             self.alerts,
             self.moves,
             self.news,
-            MemoryCandleStore(),
             web_url=WEB,
             clock=lambda: self.now,
             releases=lambda now: self.near,
@@ -116,7 +114,7 @@ def test_the_message_with_headlines() -> None:
         "Published around that time:\n"
         "11:55 UTC · Post by @⁠example: &quot;A large exchange halts withdrawals&quot;\n"
         "Close in time does not prove the cause. Context, not a signal.\n"
-        f'<a href="{WEB}/chart?instrument={quote(BYBIT.key, safe="")}">Open in Swellchart</a>'
+        f'<a href="{WEB}/news?move={world.moves.stored[0].id}">Open in Swellchart</a>'
     ]
     (row,) = world.alerts.rows
     assert row.draft.type is AlertType.PRICE_MOVE

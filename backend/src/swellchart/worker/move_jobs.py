@@ -51,7 +51,6 @@ def add_move_job(
             alerts or PostgresAlertStore(),
             store,
             news,
-            reader,
             web_url=env.web_app_url or None,
             clock=clock,
             releases=releases_now(get_release_store(), load_analysis_settings),
