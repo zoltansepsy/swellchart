@@ -30,6 +30,9 @@ const SHOTS: Shot[] = [
   { story: 'news-screen--sources-in-trouble', viewports: BOTH, themes: ['dark'] },
   { story: 'news-screen--long-titles', viewports: BOTH, themes: ['dark'] },
   { story: 'news-screen--expanded', viewports: BOTH, themes: ['dark'] },
+  { story: 'news-screen--posts', viewports: BOTH, themes: THEMES },
+  { story: 'news-screen--fast-news-lost', viewports: BOTH, themes: ['dark'] },
+  { story: 'news-screen--posts-only-empty', viewports: ['phone'], themes: ['dark'] },
 ]
 
 for (const { story, viewports, themes } of SHOTS) {

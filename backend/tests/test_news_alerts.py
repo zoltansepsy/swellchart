@@ -374,11 +374,11 @@ def test_the_same_title_a_day_later_is_told_again() -> None:
     assert world.run() == 1
 
 
-def test_a_tree_alert_at_the_limit_does_not_send_to_the_app() -> None:
+def test_a_tree_alert_at_the_limit_says_that_the_app_has_more() -> None:
     world = World(news_tree=True, news_per_hour=1)
     from_tree(world, "Spot ETF approved", "https://elsewhere.test/story")
     assert world.run() == 1
-    assert LIMIT_REACHED not in world.texts()[0]
+    assert LIMIT_REACHED in world.texts()[0]
 
 
 def test_the_alert_job_needs_a_token() -> None:

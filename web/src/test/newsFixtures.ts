@@ -23,6 +23,70 @@ import type {
 export const AS_OF = '2026-12-21T15:00:00Z'
 const ALL: NewsFilter = { topic: null, source: null }
 
+/** A post as the fast source gives it. */
+export function post(id: number, handle: string, at: string, over: Partial<Headline> = {}) {
+  return headline(id, {
+    source: 'tree',
+    name: 'Tree News',
+    kind: 'post',
+    handle,
+    title: `Invented post ${id}`,
+    link: `https://x.com/${handle}/status/${id}`,
+    received_at: `2026-12-21T${at}:00Z`,
+    listed_at: `2026-12-21T${at}:00Z`,
+    published_at: null,
+    ...over,
+  })
+}
+
+/** A busy hour: runs of posts, an official account, a hack, a notice, an article, a long post. */
+export const busyHeadlines: Headline[] = [
+  post(30, 'examplewire', '14:56', {
+    title: 'EXAMPLE EXCHANGE SAYS DEPOSITS OF ONE TOKEN ARE PAUSED FOR AN UPGRADE',
+    topic: 'exchange',
+  }),
+  post(29, 'sample_desk', '14:51', { title: 'Invented: flows into the example fund rose' }),
+  post(28, 'example_reporter', '14:47', { title: 'Invented: a hearing moves to next week' }),
+  post(27, 'examplewire', '14:40', { title: 'Invented: the rate path depends on the data' }),
+  post(26, 'demo_agency', '14:22', {
+    title: 'Invented: the Demo Agency opens a comment period on rules for holding digital assets',
+    topic: 'regulation',
+    official: true,
+  }),
+  headline(25, {
+    title: 'Example Chain fund draws fresh money, issuer says',
+    received_at: '2026-12-21T14:05:00Z',
+    listed_at: '2026-12-21T14:05:00Z',
+    topic: 'etf',
+  }),
+  post(24, 'an_exceedingly_long_example_handle', '14:03', {
+    title: `Invented: example bridge drained, see ${'Unbroken'.repeat(20)}`,
+    topic: 'hack_outage',
+  }),
+  post(23, 'example_reporter', '13:59', {
+    title: `Invented long post. ${'The team of the example bridge says more will follow. '.repeat(5)}`,
+    topic: 'hack_outage',
+  }),
+  headline(22, {
+    source: 'tree',
+    name: 'Example Exchange',
+    kind: 'notice',
+    title: 'Example Exchange will lower the highest leverage on two contracts',
+    received_at: '2026-12-21T13:45:00Z',
+    listed_at: '2026-12-21T13:45:00Z',
+    topic: 'exchange',
+  }),
+  headline(21, {
+    source: 'tree',
+    name: 'example.com',
+    kind: 'article',
+    title: 'What the invented jobs figures mean for the next rate meeting',
+    received_at: '2026-12-21T13:30:00Z',
+    listed_at: '2026-12-21T13:30:00Z',
+    topic: 'macro',
+  }),
+]
+
 export function headline(id: number, over: Partial<Headline> = {}): Headline {
   const source = (over.source ?? 'coindesk') as NewsSource
   const at = over.received_at ?? '2026-12-21T14:05:00Z'

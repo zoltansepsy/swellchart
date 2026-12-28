@@ -5,6 +5,7 @@ import { NewsScreen } from '@/features/news/NewsScreen'
 import type { NewsFilter } from '@/lib/news'
 import { resetStores } from '@/test/fixtures'
 import {
+  busyHeadlines,
   headline,
   newsHeadlines,
   newsPage,
@@ -93,6 +94,52 @@ export const LongTitles = meta.story({
 
 export const Expanded = meta.story({
   render: () => <Screen openId={newsHeadlines.edited.id} seed={(c) => seedNews(c)} />,
+})
+
+export const Posts = meta.story({
+  render: () => (
+    <Screen
+      seed={(c) =>
+        seedNews(
+          c,
+          newsPage({
+            headlines: busyHeadlines,
+            fast_news: { state: 'connected', since: '2026-12-21T09:00:00Z' },
+          }),
+        )
+      }
+    />
+  ),
+})
+
+export const FastNewsLost = meta.story({
+  render: () => (
+    <Screen
+      seed={(c) =>
+        seedNews(
+          c,
+          newsPage({
+            headlines: busyHeadlines,
+            next: 'more',
+            fast_news: { state: 'lost', since: '2026-12-21T14:58:00Z' },
+          }),
+        )
+      }
+    />
+  ),
+})
+
+export const PostsOnlyEmpty = meta.story({
+  render: () => (
+    <Screen
+      initialFilter={{ topic: 'etf', source: null, posts: 'only' }}
+      seed={(c) =>
+        seedNews(c, newsPage({ headlines: [] }), {
+          filter: { topic: 'etf', source: null, posts: 'only' },
+        })
+      }
+    />
+  ),
 })
 
 export const Panel = meta.story({

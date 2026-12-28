@@ -29,7 +29,7 @@ function show(seed?: Parameters<typeof Providers>[0]['seed']) {
   )
 }
 
-const FIRST = `GET /news?limit=${SCREEN_LIMIT}`
+const FIRST = `GET /news?all_sources=true&limit=${SCREEN_LIMIT}`
 const titles = () => screen.getAllByRole('listitem').map((li) => li.querySelector('p')!.textContent)
 
 describe('News screen', () => {
@@ -52,7 +52,8 @@ describe('News screen', () => {
 
   it('opens an article in a new tab', () => {
     show((c) => seedNews(c, newsPage({ headlines: [newsHeadlines.live] })))
-    const link = screen.getByRole('link', { name: /Example Chain fund/ })
+    const link = screen.getByRole('link', { name: /^Open\b.*new tab/ })
+    expect(link).toHaveAccessibleDescription(newsHeadlines.live.title)
     expect(link).toHaveAttribute('href', newsHeadlines.live.link)
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
@@ -121,7 +122,10 @@ describe('News screen', () => {
   it('filters by topic and source, and offers all again when nothing matches', async () => {
     const calls = fakeApi({
       [FIRST]: [200, newsPage()],
-      [`GET /news?topic=etf&limit=${SCREEN_LIMIT}`]: [200, newsPage({ headlines: [] })],
+      [`GET /news?topic=etf&all_sources=true&limit=${SCREEN_LIMIT}`]: [
+        200,
+        newsPage({ headlines: [] }),
+      ],
       [`GET /news?topic=etf&source=sec&limit=${SCREEN_LIMIT}`]: [200, newsPage({ headlines: [] })],
     })
     show()
@@ -141,7 +145,7 @@ describe('News screen', () => {
     const next = '2026-12-18T16:20:00Z~2'
     fakeApi({
       [FIRST]: [200, newsPage({ next })],
-      [`GET /news?limit=${SCREEN_LIMIT}&${new URLSearchParams({ before: next })}`]: [
+      [`${FIRST}&${new URLSearchParams({ before: next })}`]: [
         200,
         newsPage({ headlines: [headline(1, { received_at: '2026-12-17T10:00:00Z' })] }),
       ],
