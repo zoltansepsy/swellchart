@@ -171,6 +171,7 @@ def cme_worker(market: MarketWorker, calendar: SessionCalendar | None) -> CmeWor
         health=market.health,
         clock=market.clock,
         after_poll=chain_after_poll(gap_poll, fill_job.after_poll),
+        calendar=calendar,
     )
 
 

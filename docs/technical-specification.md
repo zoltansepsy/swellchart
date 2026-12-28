@@ -518,11 +518,12 @@ shell, the banner about old data (the rows start below it). Above the chart:
   says more) and the notes: a position on another market, the trend filter, the road map.
 - A grid chart has its own head (candle length, Main, next move, disagreement, reading); above the four stand the
   market row and the warnings once. A cell under 600 px wide or 280 px high has a short head: date, close, change
-  and two levels; the candle's other figures and the pointer's price lie over its top left while it is pointed at.
-  The head's height never follows the pointer. Under 450 px of width that box stands only in the chart being pointed
-  at (not in the ones whose crosshair follows), on the half away from the pointer: the candle's high and low and how
-  far the pointer is from the price, or the high and low alone where the plot is very narrow; names under it move or
-  fold until it goes. A quiet chart boxes on its axis only the price and the levels its head names.
+  and two levels; the candle's other figures and the pointer's price lie over its chart while it is pointed at, on
+  the half away from the pointer and left of the labels' column; names and wave numbers under the box move or fold
+  until it goes. The head's height never follows the pointer. Under 450 px of width that box stands only in the chart
+  being pointed at (not in the ones whose crosshair follows) and is shorter: the candle's high and low and how far
+  the pointer is from the price, or the high and low alone where the plot is very narrow. A quiet chart boxes on its
+  axis only the price and the levels its head names.
 
 **Layers.** “Layers N on” in the market row lists what can be drawn: each with a sample, its name, its hint and a
 switch (CME gaps, fair value gaps, wave counts, your position, road map, trend filter, releases, news), then the

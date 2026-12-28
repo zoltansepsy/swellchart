@@ -341,11 +341,15 @@ function usePointedSide(): 'top' | 'bottom' | null {
 const TWO_LINES = 200
 
 /**
- * The box of a narrow chart, two lines on the side away from the pointer, left of the labels'
- * column and above the "+N more labels" button; the names in the chart move out of its way. The
- * candle's high and low and how far the pointer is; with less room the high and the low alone.
+ * The box over a small grid chart: on the side away from the pointer, left of the labels' column
+ * and above the "+N more labels" button. Its place is kept while it stands: the names and wave
+ * numbers under it move out of its way or fold.
+ *
+ * A wide chart's box has the candle's other figures and the pointer's price. A narrow one's has two
+ * short lines, the high and low and how far the pointer is, or with less room the high and the low
+ * alone.
  */
-function NarrowPointer({ f, side }: { f: Figures; side: 'top' | 'bottom' }) {
+function PointerBox({ f, side, narrow }: { f: Figures; side: 'top' | 'bottom'; narrow: boolean }) {
   const { store, controller } = useChart()
   const at = useStore(store, (s) => s.crosshairPrice)
   const close = useStore(store, (s) => s.latest?.bar.close ?? null)
@@ -353,36 +357,55 @@ function NarrowPointer({ f, side }: { f: Figures; side: 'top' | 'bottom' }) {
   const axis = controller.chart.priceScale('right').width()
   const plot = controller.chart.chartElement().clientWidth - axis - controller.labels.room - 8
   const pane = controller.chart.paneSize(0).height
-  const wide = plot >= TWO_LINES
-  const distance = wide && at !== null
+  const twoWide = plot >= TWO_LINES
 
   useEffect(() => {
     const el = box.current
     if (!el) return
-    const { offsetLeft: x, offsetTop, offsetWidth: w, offsetHeight: h } = el
-    // At the bottom the box hangs from its `top`.
-    const y = side === 'top' ? offsetTop : offsetTop - h
-    controller.labels.setReserved('pointer', [{ x, y, w, h }])
-    return () => controller.labels.setReserved('pointer', [])
-  }, [controller, side, wide, distance])
+    const measure = () => {
+      const { offsetLeft: x, offsetTop, offsetWidth: w, offsetHeight: h } = el
+      // At the bottom the box hangs from its `top`.
+      const y = side === 'top' ? offsetTop : offsetTop - h
+      controller.labels.setReserved('pointer', [{ x, y, w, h }])
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => {
+      observer.disconnect()
+      controller.labels.setReserved('pointer', [])
+    }
+  }, [controller, side])
 
   return (
     <div
       ref={box}
       data-testid="cell-pointer"
       className="price pointer-events-none absolute left-1 z-10 rounded-md bg-chart-background/90 px-1.5 py-0.5 text-xs"
-      style={side === 'top' ? { top: 4 } : { top: pane - 32, transform: 'translateY(-100%)' }}
+      style={{
+        maxWidth: narrow ? undefined : `max(15rem, ${plot}px)`,
+        ...(side === 'top' ? { top: 4 } : { top: pane - 32, transform: 'translateY(-100%)' }),
+      }}
     >
-      <p className={cn('whitespace-nowrap', !wide && 'flex flex-col')}>
-        <span>
-          <span className="text-muted-foreground">{label('high')}</span> {f.high}
-        </span>
-        <span className={wide ? 'ml-2' : undefined}>
-          <span className="text-muted-foreground">{label('low')}</span> {f.low}
-        </span>
-      </p>
-      {wide && at !== null && close !== null && (
-        <p className="whitespace-nowrap">Pointer {from(at, close, 'price')}</p>
+      {narrow ? (
+        <>
+          <p className={cn('whitespace-nowrap', !twoWide && 'flex flex-col')}>
+            <span>
+              <span className="text-muted-foreground">{label('high')}</span> {f.high}
+            </span>
+            <span className={twoWide ? 'ml-2' : undefined}>
+              <span className="text-muted-foreground">{label('low')}</span> {f.low}
+            </span>
+          </p>
+          {twoWide && at !== null && close !== null && (
+            <p className="whitespace-nowrap">Pointer {from(at, close, 'price')}</p>
+          )}
+        </>
+      ) : (
+        <>
+          <FigureLine f={f} part="rest" />
+          <Pointer invalid={null} />
+        </>
       )}
     </div>
   )
@@ -418,15 +441,9 @@ export function CompactCellReading({ head }: { head: HTMLElement }) {
         </div>,
         head,
       )}
-      {narrow && side && figures && <NarrowPointer f={figures} side={side} />}
-      {pointing && !narrow && figures && (
-        <div
-          data-testid="cell-pointer"
-          className="pointer-events-none absolute top-1 left-2 z-10 max-w-[75%] rounded-md bg-chart-background/90 px-2 py-0.5 text-xs"
-        >
-          <FigureLine f={figures} part="rest" />
-          <Pointer invalid={null} />
-        </div>
+      {/* A narrow chart shows it only where the pointer is; a wide one also where it follows. */}
+      {pointing && figures && (!narrow || side) && (
+        <PointerBox f={figures} side={side ?? 'top'} narrow={narrow} />
       )}
     </>
   )

@@ -90,6 +90,13 @@ describe('CompactCellReading', () => {
     const box = screen.getByTestId('cell-pointer')
     expect(box).toHaveTextContent('Open 100.00')
     expect(box).toHaveTextContent('Pointer 100.00')
+    // Its place is kept from the names, and it goes to the half away from the pointer.
+    expect(setReserved).toHaveBeenLastCalledWith('pointer', [expect.anything()])
+    expect(box.style.top).toBe('4px')
+    fireEvent.pointerMove(root, { clientY: 20 })
+    expect(screen.getByTestId('cell-pointer').style.top).toBe('168px')
+    act(() => store.setState({ crosshair: null, crosshairPrice: null }))
+    expect(setReserved).toHaveBeenLastCalledWith('pointer', [])
   })
 
   it('has a shorter box in a narrow chart, only where the pointer is, away from it', () => {

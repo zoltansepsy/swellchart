@@ -20,6 +20,7 @@ from swellchart.data.databento_client import DatabentoClient, DatabentoUnavailab
 from swellchart.data.health import FeedStore
 from swellchart.data.live import SerialFeedHealth
 from swellchart.data.service import CandleService
+from swellchart.data.sessions import SessionCalendar
 from swellchart.domain import CostPurpose
 from swellchart.env import Env
 from swellchart.settings import AnalysisSettings
@@ -90,6 +91,7 @@ def build_cme_worker(
     health: SerialFeedHealth,
     clock: Callable[[], datetime],
     after_poll: Callable[[list[CmePollReport], datetime], None] | None = None,
+    calendar: SessionCalendar | None = None,
 ) -> CmeWorker:
     service = CandleService(store, settings.data)
     resolver = ContractResolver(client, cme, store)
@@ -122,6 +124,7 @@ def build_cme_worker(
                 dispatcher,
                 settings.data,
                 clock=clock,
+                hours=None if calendar is None else calendar.hours_for(instrument),
             )
         )
     return CmeWorker(feeds, dispatcher, clock, after_poll)

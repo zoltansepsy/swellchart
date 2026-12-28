@@ -35,6 +35,7 @@ from tests.databento_fakes import (
     cme_definitions,
     cme_rows,
 )
+from tests.session_fakes import calendar, ct
 
 MIN = timedelta(minutes=1)
 T0 = datetime(2026, 12, 21, 10, 0, tzinfo=UTC)
@@ -163,6 +164,29 @@ def test_the_catch_up_is_capped(caplog: pytest.LogCaptureFixture) -> None:
         r.feeds[ES.key].poll(T0 + 2 * MIN)
     assert r.client.fetched()[0].start == T0 - timedelta(days=3)
     assert "older minutes need" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("last", "now", "warns"),
+    [
+        # The last minute before New Year's Day; the poll comes after the Sunday's opening.
+        (ct(2026, 12, 31, 15, 59), ct(2027, 1, 3, 17, 30), False),
+        # A week in which the market traded.
+        (ct(2026, 12, 14, 10), ct(2026, 12, 21, 10), True),
+    ],
+)
+def test_only_missed_trading_time_asks_for_a_backfill(
+    last: datetime, now: datetime, warns: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    r = build(es_bars(last, 10), available=now)
+    es = next(i for i in r.candles.instruments() if i.key == ES.key)  # type: ignore[attr-defined]
+    r.candles.upsert(es.id, Timeframe.M1, es_bars(last, 1))  # type: ignore[attr-defined]
+    feed = r.feeds[ES.key]
+    feed._hours = calendar().schedule("cme-equity-index")
+    with caplog.at_level(logging.WARNING):
+        feed.poll(now + MIN)
+    assert r.client.fetched()[0].start == now - timedelta(days=3)
+    assert ("older minutes need" in caplog.text) is warns
 
 
 def test_overlap_only_polls_do_not_record_health() -> None:

@@ -15,6 +15,7 @@ from swellchart.data.cme_ingest import CmeIngest
 from swellchart.data.databento_client import DatabentoClient
 from swellchart.data.frame import Instrument
 from swellchart.data.health import FeedTransition
+from swellchart.data.hours import TradingHours
 from swellchart.data.live import CloseSink, SerialFeedHealth
 from swellchart.data.store import MarketReader
 from swellchart.data.timeframes import bucket_start
@@ -56,6 +57,7 @@ class CmeFeed:
         settings: DataSettings,
         *,
         clock: Callable[[], datetime],
+        hours: TradingHours | None = None,
     ) -> None:
         self.product = product
         self.instrument = instrument
@@ -67,6 +69,7 @@ class CmeFeed:
         self._sink = sink
         self._settings = settings
         self._clock = clock
+        self._hours = hours
 
     def poll(self, now: datetime) -> CmePollReport:
         cont = self.instrument
@@ -87,12 +90,18 @@ class CmeFeed:
             since = last.ts_open + _MINUTE - self._settings.cme_poll_overlap_minutes * _MINUTE
         if end - since > LIVE_MAX_CATCHUP:
             since = end - LIVE_MAX_CATCHUP
-            log.warning(
-                "%s: more than %s behind; older minutes need `swellchart-data cme backfill %s`",
-                key,
-                LIVE_MAX_CATCHUP,
-                key,
-            )
+            # A long weekend or a holiday leaves nothing out: only trading time is missed. Unknown
+            # hours count as trading.
+            if last is not None and (
+                self._hours is None
+                or self._hours.trading_time_between(last.ts_open + _MINUTE, since)
+            ):
+                log.warning(
+                    "%s: more than %s behind; older minutes need `swellchart-data cme backfill %s`",
+                    key,
+                    LIVE_MAX_CATCHUP,
+                    key,
+                )
         if since >= end:
             return CmePollReport(key, since, end, 0, 0, 0, 0, None, None)
         w = self._ingest.window(

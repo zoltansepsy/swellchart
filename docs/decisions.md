@@ -3,6 +3,13 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-28 · Small points after the Layers menu (#132)
+
+- **A grid cell's pointer box keeps its place free** at every width: names and wave numbers move or fold while it
+  stands, rather than lie half under it. It goes to the half away from the pointer.
+- **The CME poll asks for a backfill only for missed trading time.** A long weekend or a holiday leaves nothing out,
+  so it says nothing; a market with unknown hours counts as open.
+
 ## 2026-12-28 · Layers menu, left rail, open panels, small screens (#132)
 
 - **Beside an open panel the chart screen is drawn narrower** (rows and chart, not only its labels moved in): the
