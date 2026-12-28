@@ -344,19 +344,17 @@ describe('the marks', () => {
   })
 
   it('takes no place whose line runs through more than one other candle', () => {
-    // Candles 10 px apart; those to the right of the mark's reach far up and down.
+    // Candles 10 px apart; those to the right of the mark's own reach far up and down.
     const wall = {
       x: (bar: number) => 400 + (bar - 1) * 10,
       candle: (bar: number) => (bar > 1 ? { high: 0, low: 600 } : { high: 100, low: 200 }),
       size: () => ({ width: 800, height: 600 }),
     }
-    const mark = [{ bar: 1, marks: [{ at: AS_OF, move: MOVES[0]! }] }]
-    const open = moveSpots(mark, where)[0]!.places(100, 18)
-    const places = moveSpots(mark, wall)[0]!.places(100, 18)
-    expect(places.length).toBeLessThan(open.length)
-    // Straight above and below stay; nothing far to the right.
-    expect(places).toContainEqual(open[1])
-    expect(places.slice(1).every((p) => p.x <= 420)).toBe(true)
+    const spot = moveSpots([{ bar: 1, marks: [{ at: AS_OF, move: MOVES[0]! }] }], wall)[0]!
+    const box = (x: number) => ({ x, y: 240, w: 100, h: 18 })
+    // Straight below, to the left, and past one candle to the right.
+    expect([350, 290, 410].map((x) => spot.fits!(box(x)))).toEqual([true, true, true])
+    expect(spot.fits!(box(430))).toBe(false)
   })
 
   it('has no place off the pane', () => {

@@ -73,11 +73,14 @@ const nearestPoint = (from: Point, box: Box): Point => ({
 
 /** Whether a line from a mark's candle runs through more than `MAX_CROSSED` other candles. */
 function hidden(from: Point, box: Box, bar: number, where: Where): boolean {
+  const to = nearestPoint(from, box)
+  // Straight up or down: through no candle but its own, and most places are.
+  if (to.x === from.x) return false
   const x = where.x(bar)
   const next = where.x(bar + 1)
   if (x === null || next === null || !(next > x)) return false
   const spacing = next - x
-  const line = { from, to: nearestPoint(from, box) }
+  const line = { from, to }
   // A candle's body and a little air, at least the pixel it is drawn with.
   const width = Math.max(1.5, spacing * 0.8)
   const near = Math.min(from.x, line.to.x) - width / 2
@@ -135,11 +138,13 @@ export function moveSpots(groups: readonly MoveGroup[], where: Where): SpotLabel
         }))
         // A first place that is never taken: a label at any other one gets its line.
         const never = { x: NaN, y: NaN }
-        const seen = (places: typeof below, y: number) =>
-          places.filter((p) => !hidden({ x, y }, { ...p, w, h }, group.bar, where))
-        const under = seen(below, candle.low)
-        const over = seen(above, candle.high)
-        return [never, ...(down ? [...under, ...over] : [...over, ...under])]
+        return [never, ...(down ? [...below, ...above] : [...above, ...below])]
+      },
+      fits: (box) => {
+        const at = end()
+        if (!at) return true
+        const y = box.y < at.candle.high ? at.candle.high : at.candle.low
+        return !hidden({ x: at.x, y }, box, group.bar, where)
       },
       // To the end the label stands past, so that the line never runs through its own candle.
       leader: (box) => {
