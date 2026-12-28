@@ -1,6 +1,7 @@
 import type { ComponentProps } from 'react'
 
 import preview from '../../../.storybook/preview'
+import { queryKeys } from '@/lib/queryKeys'
 import { events, resetStores } from '@/test/fixtures'
 import { closedMatch, match, seedMatches } from '@/test/matchFixtures'
 import { Providers } from '@/test/Providers'
@@ -31,6 +32,13 @@ const seed = () => {
 }
 
 export const Empty = meta.story({})
+/** Opened and empty, for a member who follows no market. */
+export const FollowsNone = meta.story({
+  args: { defaultOpen: true },
+  parameters: {
+    seed: ((c) => c.setQueryData(queryKeys.watchlist, { instruments: [] })) satisfies ProvidersSeed,
+  },
+})
 export const Unread = meta.story({ beforeEach: seed })
 export const Open = meta.story({
   args: { defaultOpen: true },

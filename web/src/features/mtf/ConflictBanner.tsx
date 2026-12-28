@@ -13,7 +13,9 @@ interface ConflictBannerProps {
   onShow: (scenarioId: string) => void
 }
 
-const title = (c: Conflict) => `${c.higher_timeframe} and ${c.lower_timeframe}`
+const CANDLES: Record<string, string> = { '1d': '1 day', '1w': '1 week' }
+const length = (tf: string) => CANDLES[tf] ?? tf
+const title = (c: Conflict) => `${length(c.higher_timeframe)} and ${length(c.lower_timeframe)}`
 
 /**
  * Whether the timeframes agree, in words (spec: Degrees and timeframes): the conflicts are never
@@ -25,7 +27,7 @@ export function ConflictBanner({ conflicts, analysed, bitcoinOnly, onShow }: Con
       <p role="status" aria-live="polite" className="text-xs text-muted-foreground">
         {bitcoinOnly
           ? 'Wave counts are for Bitcoin only.'
-          : 'Not analysed: wave counts are off for this instrument.'}
+          : 'No wave counts: they are switched off for this market.'}
       </p>
     )
   }
@@ -37,7 +39,7 @@ export function ConflictBanner({ conflicts, analysed, bitcoinOnly, onShow }: Con
         className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
       >
         <Check className="size-3.5" aria-hidden />
-        Timeframes agree
+        Candle lengths agree
       </p>
     )
   }
@@ -50,7 +52,9 @@ export function ConflictBanner({ conflicts, analysed, bitcoinOnly, onShow }: Con
     >
       <AlertTriangle className="size-3.5 shrink-0 text-warning" aria-hidden />
       <span className="shrink-0 font-medium text-foreground">
-        {conflicts.length === 1 ? 'Conflict' : `${conflicts.length} conflicts`}
+        {conflicts.length === 1
+          ? 'Two candle lengths point different ways'
+          : `${conflicts.length} pairs differ`}
       </span>
       <span className="min-w-0 truncate text-muted-foreground" title={first.summary}>
         {title(first)}: {first.summary}
@@ -59,7 +63,7 @@ export function ConflictBanner({ conflicts, analysed, bitcoinOnly, onShow }: Con
         variant="outline"
         size="xs"
         className="shrink-0"
-        aria-label={`Show the ${title(first)} conflict`}
+        aria-label={`Show where ${title(first)} differ`}
         onClick={() => onShow(first.higher_scenario_id)}
       >
         Show
@@ -82,7 +86,7 @@ export function ConflictBanner({ conflicts, analysed, bitcoinOnly, onShow }: Con
                   <Button
                     variant="outline"
                     size="xs"
-                    aria-label={`Show the ${title(c)} conflict`}
+                    aria-label={`Show where ${title(c)} differ`}
                     onClick={() => onShow(c.higher_scenario_id)}
                   >
                     Show

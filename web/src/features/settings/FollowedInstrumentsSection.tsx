@@ -13,6 +13,7 @@ import {
   useListedInstruments,
 } from '@/features/instruments/instruments'
 import { cn } from '@/lib/utils'
+import { FOLLOW_NONE } from './followNoneText'
 import { errorMessage } from './messages'
 import { Notice } from './Notice'
 import { combineQueries, useSetWatchlist, useWatchlist } from './queries'
@@ -26,22 +27,22 @@ export function FollowedInstrumentsSection() {
   return (
     <QueryStates
       query={query}
-      label="instruments"
+      label="markets"
       skeleton={<SettingsSkeleton />}
       isEmpty={([list]) => list.length === 0}
       empty={
         <EmptyState
           icon={Star}
-          title="No instruments are watched"
+          title="No markets are watched"
           action={
             me.data?.role === 'admin' ? (
               <Link className="text-sm underline underline-offset-3" to="/settings/watched">
-                Choose watched instruments
+                Choose watched markets
               </Link>
             ) : undefined
           }
         >
-          There is nothing to follow yet. An admin chooses which instruments are analysed.
+          There is nothing to follow yet. An admin chooses which markets are analysed.
         </EmptyState>
       }
     >
@@ -56,14 +57,15 @@ export function FollowedInstrumentsSection() {
         }
         return (
           <div className="flex flex-col gap-3">
-            {shown.size === 0 && (
-              <Notice>You follow no instruments, so you get no plans or alerts.</Notice>
-            )}
+            {shown.size === 0 && <Notice>{FOLLOW_NONE}</Notice>}
             {save.isError && (
               <p role="alert" className="text-sm text-destructive">
                 {errorMessage(save.error)}
               </p>
             )}
+            <p className="text-sm text-muted-foreground">
+              Switch a market on to get its alerts. Each switch saves at once.
+            </p>
             {list.some((i) => !isBitcoin(i.symbol)) && (
               <p className="text-sm text-muted-foreground">
                 Trade plans are made for Bitcoin only.

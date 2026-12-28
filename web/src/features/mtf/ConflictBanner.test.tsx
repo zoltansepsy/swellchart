@@ -8,7 +8,7 @@ import { mtfSummary } from '@/test/mtfFixtures'
 describe('ConflictBanner', () => {
   it('says the timeframes agree when there is no conflict', () => {
     render(<ConflictBanner conflicts={[]} analysed onShow={vi.fn()} />)
-    expect(screen.getByRole('status')).toHaveTextContent('Timeframes agree')
+    expect(screen.getByRole('status')).toHaveTextContent('Candle lengths agree')
   })
 
   it('names a conflict in words, and Show selects the higher count', async () => {
@@ -16,10 +16,10 @@ describe('ConflictBanner', () => {
     const [one] = mtfSummary({ conflicts: 1 }).conflicts
     render(<ConflictBanner conflicts={[one!]} analysed onShow={onShow} />)
     const banner = screen.getByRole('status')
-    expect(banner).toHaveTextContent('Conflict')
+    expect(banner).toHaveTextContent('Two candle lengths point different ways')
     expect(banner).toHaveTextContent('4h top count')
     await userEvent.click(
-      within(banner).getByRole('button', { name: /show the 4h and 1h conflict/i }),
+      within(banner).getByRole('button', { name: /show where 4h and 1h differ/i }),
     )
     expect(onShow).toHaveBeenCalledWith('scn-4h-1')
   })
@@ -33,7 +33,7 @@ describe('ConflictBanner', () => {
         onShow={onShow}
       />,
     )
-    expect(screen.getByRole('status')).toHaveTextContent('3 conflicts')
+    expect(screen.getByRole('status')).toHaveTextContent('3 pairs differ')
     await userEvent.click(screen.getByRole('button', { name: '+2 more' }))
     const list = await screen.findByRole('list')
     expect(within(list).getAllByRole('listitem')).toHaveLength(3)
@@ -43,6 +43,6 @@ describe('ConflictBanner', () => {
 
   it('says when the instrument is not analysed', () => {
     render(<ConflictBanner conflicts={[]} analysed={false} onShow={vi.fn()} />)
-    expect(screen.getByRole('status')).toHaveTextContent(/not analysed/i)
+    expect(screen.getByRole('status')).toHaveTextContent(/no wave counts/i)
   })
 })

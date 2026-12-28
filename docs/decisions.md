@@ -3,6 +3,26 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-28 · Settings, Bybit account, copilot and notifications in plain words (#132)
+
+- **"Followed markets" and "Watched markets"**, not "instruments": the word is not for beginners. URLs and
+  code keep it.
+- **Following no market is said where it is noticed** (notification tray, also above its events, and the top of
+  the alert settings).
+  The words are narrower than "no alerts": releases, news, road maps, sudden moves and the Bybit account still alert.
+- **Values, defaults and limits are unchanged.** Only words and unit labels changed ("R" is now "to 1",
+  "bars" is "candles"). Weights and other plain numbers of the analysis settings have no unit; their help
+  says what scale they are on.
+- **A cited gap or count is looked up when its chip appears**, to give it a name: once per cited item, and not
+  again at count or gap events. The chip keeps the number the answer uses, so two items never read the same. A count
+  also says its place in the ranking when the name was read ("now ranked 4"), or that it has ended.
+- **`swings.atr_multiples` and `swings.percent_levels` are no longer on the analysis screen:** nothing reads them.
+  Their values, defaults and the model stay, and saving the screen does not send or change them.
+- **The tray names the market as "BTCUSDT · Bybit perp"**, not by the short name: spot, perpetual and CME must be
+  told apart, and Bitcoin, ether and the S&P 500 all have CME gaps.
+- **The bell keeps its number.** Its name is the button's tooltip and accessible name; the text check
+  cannot see that, so those entries stay in `web/visual/text-known.json`.
+
 ## 2026-12-27 · Messages about sudden moves (#140)
 
 - **Off until a member switches it on,** and it does not ask that they follow a market: the move is Bitcoin's.

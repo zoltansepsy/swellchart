@@ -64,6 +64,14 @@ const SHOTS: Shot[] = [
   },
   { story: 'settings-screen--alerts', viewports: BOTH, themes: THEMES, ready: loaded('Alerts') },
   {
+    story: 'settings-screen--alerts-follow-none',
+    viewports: BOTH,
+    themes: DARK,
+    ready: async (page) => {
+      await page.getByRole('link', { name: 'Choose markets' }).waitFor()
+    },
+  },
+  {
     story: 'settings-screen--analysis',
     viewports: BOTH,
     themes: DARK,
@@ -93,13 +101,13 @@ const SHOTS: Shot[] = [
     story: 'settings-screen--followed-instruments',
     viewports: BOTH,
     themes: DARK,
-    ready: loaded('Followed instruments'),
+    ready: loaded('Followed markets'),
   },
   {
     story: 'settings-screen--watched-instruments',
     viewports: DESKTOP,
     themes: DARK,
-    ready: lazySection('Watched instruments', (page) => page.getByRole('switch')),
+    ready: lazySection('Watched markets', (page) => page.getByRole('switch')),
   },
   {
     story: 'settings-screen--loading',

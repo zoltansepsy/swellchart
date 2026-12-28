@@ -142,7 +142,8 @@ export function TelegramSection() {
           {bot === null ? (
             <Notice>
               Telegram alerts are not set up yet.
-              {me.data?.role === 'admin' && ' Set TELEGRAM_BOT_TOKEN on the worker and restart it.'}
+              {me.data?.role === 'admin' &&
+                ' Admin: set TELEGRAM_BOT_TOKEN on the worker and restart it.'}
             </Notice>
           ) : link === null ? (
             <section className="flex flex-col gap-3 rounded-lg border bg-card p-4">

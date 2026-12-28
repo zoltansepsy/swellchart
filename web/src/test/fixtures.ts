@@ -67,7 +67,11 @@ export const events: EventRow[] = [
     type: 'scenario',
     ref_id: 'scn-1',
     user_id: null,
-    payload: { summary: '1d: the leading count is now an impulse up in wave (3)' },
+    payload: {
+      instrument: 'BTCUSDT@binance-spot',
+      tf: '1d',
+      summary: 'BTCUSDT@binance-spot 1d: 3 new, 10 re-ranked, 2 dropped',
+    },
   },
   {
     id: 2,
@@ -75,7 +79,10 @@ export const events: EventRow[] = [
     type: 'gap',
     ref_id: 'gap-1',
     user_id: null,
-    payload: { summary: 'CME gap 96,150 is 62% filled' },
+    payload: {
+      instrument: 'BTC@cme-continuous',
+      summary: 'BTC@cme-continuous: weekend gap up of 2026-12-18 62% filled, target 96,150.00',
+    },
   },
   {
     id: 3,

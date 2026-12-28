@@ -1,5 +1,7 @@
 import { TriangleAlert } from 'lucide-react'
 
+import { Hint } from '@/components/Hint'
+import type { TermKey } from '@/features/help/terms'
 import { SideBadge } from '@/features/plans/parts'
 import type { MarginMode, Position, PositionExit } from '@/lib/account'
 import { formatClock } from '@/lib/format'
@@ -34,10 +36,12 @@ function warnings(p: Position): string[] {
   return out
 }
 
-function Figure({ term, children }: { term: string; children: string }) {
+function Figure({ term, children }: { term: TermKey; children: string }) {
   return (
     <div className="flex min-w-0 flex-col">
-      <dt className="text-xs text-muted-foreground">{term}</dt>
+      <dt className="text-xs text-muted-foreground">
+        <Hint term={term} />
+      </dt>
       <dd className="price break-words">{children}</dd>
     </div>
   )
@@ -76,7 +80,9 @@ export function PositionCard({
           )}
         </div>
         <p className="ml-auto flex flex-col items-end">
-          <span className="text-xs text-muted-foreground">Unrealised result</span>
+          <span className="text-xs text-muted-foreground">
+            <Hint term="unrealised" />
+          </span>
           <span
             className={cn(
               'price font-medium',
@@ -90,11 +96,11 @@ export function PositionCard({
       </div>
 
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Figure term="Entry">{price(p.entry_price)}</Figure>
-        <Figure term="Mark">{price(p.mark_price)}</Figure>
-        <Figure term="Liquidation">{liquidation}</Figure>
-        <Figure term="Leverage">{p.leverage === null ? '—' : `${p.leverage}×`}</Figure>
-        <Figure term="Margin">{amountText(p.margin, p.settle_coin)}</Figure>
+        <Figure term="your-entry">{price(p.entry_price)}</Figure>
+        <Figure term="mark-price">{price(p.mark_price)}</Figure>
+        <Figure term="your-liquidation">{liquidation}</Figure>
+        <Figure term="leverage">{p.leverage === null ? '—' : `${p.leverage}×`}</Figure>
+        <Figure term="margin">{amountText(p.margin, p.settle_coin)}</Figure>
       </dl>
 
       <div className="flex flex-col gap-1">
