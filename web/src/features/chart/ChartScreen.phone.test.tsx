@@ -10,6 +10,7 @@ import { createRegistry } from '@/features/chart/overlays/registry'
 import { resetStores } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
 import { useUi } from '@/stores/ui'
+import { unlisted } from '@/test/helpHints'
 
 vi.mock('@/features/chart/useCandles', () => ({
   useCandles: () => ({
@@ -68,5 +69,15 @@ describe('ChartScreen on a phone', () => {
       </Providers>,
     )
     expect(await screen.findByText('Reconnecting…')).toBeVisible()
+  })
+
+  it('lists every word it has a hint for in the help panel', async () => {
+    render(
+      <Providers path="/chart">
+        <ChartScreen />
+      </Providers>,
+    )
+    await screen.findByText('Reconnecting…')
+    expect(unlisted('chart')).toEqual([])
   })
 })

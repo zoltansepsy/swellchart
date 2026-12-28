@@ -10,6 +10,8 @@ import { amount, gridValues } from '@/features/marketCap/series'
 import { resetStores } from '@/test/fixtures'
 import { capData, capPeriods } from '@/test/marketCapFixtures'
 import { Providers } from '@/test/Providers'
+import { FIRST } from '@/features/help/search'
+import { hints, unlisted } from '@/test/helpHints'
 
 beforeEach(resetStores)
 afterEach(() => vi.unstubAllGlobals())
@@ -23,6 +25,12 @@ const show = (over: Parameters<typeof capData>[0] = {}) =>
 const value = () => screen.getByTestId('cap-value')
 
 describe('the market cap screen', () => {
+  it('lists every word it has a hint for in the help panel', () => {
+    show()
+    expect(unlisted('market-cap')).toEqual([])
+    expect(hints()).toEqual(expect.arrayContaining([...FIRST['market-cap']]))
+  })
+
   it('names the newest value, the start and the source', () => {
     show()
     expect(value()).toHaveTextContent('Total 2.090 trillion USD')

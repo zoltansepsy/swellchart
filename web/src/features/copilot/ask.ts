@@ -21,7 +21,9 @@ export function isQuestion(search: string): boolean {
 /** The palette's filter: the Ask item is always offered, first for a question and else last. */
 export function paletteFilter(value: string, search: string, keywords?: string[]): number {
   if (value !== ASK_VALUE || questionFrom(search) === null) {
-    return defaultFilter(value, search, keywords)
+    const score = defaultFilter(value, search, keywords)
+    // A word's explanation never stands before the market, screen or switch of that name.
+    return value.startsWith('Help: ') ? score / 2 : score
   }
   // Above 1, the best a match scores; a score of 0 would hide the item.
   return isQuestion(search) ? 2 : Number.MIN_VALUE
