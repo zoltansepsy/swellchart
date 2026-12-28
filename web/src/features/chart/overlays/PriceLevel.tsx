@@ -5,6 +5,7 @@ import { useChart, useLevels } from '@/features/chart/overlays/hooks'
 import { useMarks, type MarkSource } from '@/features/chart/overlays/marks'
 import { label } from '@/features/help/terms'
 import { formatPrice } from '@/lib/format'
+import { useUi } from '@/stores/ui'
 
 const ID = 'price-now'
 
@@ -12,6 +13,8 @@ const ID = 'price-now'
 export function PriceLevel() {
   const { store, decimals } = useChart()
   const price = useStore(store, (s) => s.latest?.bar.close)
+  // On a phone the price never goes behind "more labels".
+  const phone = useUi((s) => s.layoutMode === 'phone')
   const rising = useStore(store, (s) => !s.latest || s.latest.bar.close >= s.latest.bar.open)
   const levels = useMemo(
     () =>
@@ -25,11 +28,11 @@ export function PriceLevel() {
               text: label('price-now'),
               short: label('price-now'),
               tone: rising ? ('bull' as const) : ('bear' as const),
-              rank: 4,
+              ...(phone ? { rank: 0.5, keep: true } : { rank: 4 }),
               line: 'dotted' as const,
             },
           ],
-    [price, rising],
+    [price, rising, phone],
   )
   useLevels('price', levels)
   const source = useMemo<MarkSource | null>(

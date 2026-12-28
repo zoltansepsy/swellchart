@@ -505,6 +505,28 @@ Include a colour-blind palette switch (blue and orange instead of green and red)
 | Tablet, 768 to 1279 px | Chart plus one collapsible side panel. |
 | Phone, under 768 px | Full-width chart; bottom tab bar (Chart, Wave counts, Plans, Gaps, Copilot); details in draggable bottom sheets; turning to landscape opens a full-screen chart. |
 
+**The phone's chart screen.** Nothing lies over the chart. Above it: the price with what it is of and the main count,
+then a row for warnings. Below it: candle lengths, your position, the chosen count's levels, and the counts with
+"Details". Your stop, liquidation and amount at risk, the invalid level, and late or old prices are always on the
+screen. The price scale keeps at least 60% of its height for the candles; reached targets are not drawn, except
+while a whole count is shown. On a market of another coin, the levels row and “Details” say that wave counts are for
+Bitcoin only.
+
+- Only a broken price stream or an old feed greys the price; the app's own update channel has the quieter note "Live
+  updates are paused". The row shows the worst price trouble, the warnings list every one.
+- Amount at risk is the server's figure, the one the plan card shows, with fees and slippage. A missing stop is a
+  warning. Old account figures say their age.
+- A level counts as passed, and a target as reached, by the last closed candle.
+- Nothing done on the chart and no price tick changes its height. With large text the chart keeps 220 px and the
+  screen scrolls.
+- A low screen with two positions shows one, and RSI and MACD as one line of values.
+- Replay shows nothing of the present, in the count's details too. One exception: "Layers" opens the live market
+  sheet.
+- "Live" is said only while the price stream is live; otherwise the desktop's word stands there. A reconnecting stream
+  becomes a warning after 10 s.
+- The price row keeps one height: the count stands beside the price from 22.5 text sizes of width, else under it.
+  Prices from 10,000 are whole numbers there, as on the chart's scale.
+
 ### Interaction
 
 - Command palette (Ctrl or ⌘ + K): jump to an instrument, timeframe, scenario or gap, or ask the copilot.
@@ -550,7 +572,8 @@ One word per thing, in every view and on every screen (#132). `features/help/ter
 ### Showing a whole wave count
 
 A count can begin thousands of bars back, while the chart opens at about 165. “Show on chart” on a count, and
-“Whole count” by the count picker (behind the (i) on a phone, where the legend has no room), show all of it:
+“Whole count” by the count picker (in “Details” on a phone, where it closes the sheet), show all of it. What the view
+says about itself, with its buttons, is a line over the chart, and on a phone a row beside it, above the chart:
 
 - from a little before its first point to the newest bar, with room on the right for the targets and, where that is
   not enough (a phone), for the whole price-label column. It is fitted again when that column changes, until the

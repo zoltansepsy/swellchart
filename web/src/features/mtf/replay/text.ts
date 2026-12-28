@@ -34,6 +34,18 @@ export function replayLabel(close: number, stepTf: Timeframe): string {
   return `Replay: bars ${byDate(stepTf) ? 'through' : 'up to'} ${upTo(close, stepTf)}`
 }
 
+/**
+ * The same in a phone's price line, which has a price and a count to hold beside it: no weekday,
+ * and the year only when it is not this one. "Replay, up to 18 Dec 13:00 UTC".
+ */
+export function phoneReplayLabel(close: number, stepTf: Timeframe, now = new Date()): string {
+  const time = upTo(close, stepTf)
+    .replace(/(Mon|Tue|Wed|Thu|Fri|Sat|Sun) /, '')
+    .replace('the week of', 'week of')
+    .replace(` ${now.getUTCFullYear()}`, '')
+  return `Replay, ${byDate(stepTf) ? 'through' : 'up to'} ${time}`
+}
+
 /** What a screen reader hears after a step or a pause. */
 export function replayAnnouncement(close: number, stepTf: Timeframe): string {
   return `Replay ${byDate(stepTf) ? 'through' : 'at'} ${upTo(close, stepTf)}.`

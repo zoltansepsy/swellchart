@@ -4,7 +4,7 @@ import { CHART_FONT } from '@/features/chart/colors'
 
 type DrawTarget = Parameters<IPrimitivePaneRenderer['draw']>[0]
 
-/** A text at the top-left of a pane ("RSI, 0 to 100"): the example pane primitive. */
+/** A text at the top of a pane, left or right ("RSI, 0 to 100"): the example pane primitive. */
 export class PaneTitlePrimitive implements IPanePrimitive {
   private readonly view = {
     zOrder: () => 'top' as const,
@@ -16,7 +16,9 @@ export class PaneTitlePrimitive implements IPanePrimitive {
           context.textBaseline = 'top'
           // A narrow chart keeps the name without what follows it.
           const fits = context.measureText(this.text).width <= mediaSize.width / 2
-          context.fillText(fits ? this.text : this.text.split(/[,:]/)[0]!, 8, 6)
+          const shown = fits ? this.text : this.text.split(/[,:]/)[0]!
+          const x = this.right ? mediaSize.width - 8 - context.measureText(shown).width : 8
+          context.fillText(shown, x, 6)
         })
       },
     }),
@@ -26,6 +28,7 @@ export class PaneTitlePrimitive implements IPanePrimitive {
 
   private text: string
   private color: string
+  private right = false
 
   constructor(text: string, color: string) {
     this.text = text
@@ -47,6 +50,12 @@ export class PaneTitlePrimitive implements IPanePrimitive {
   setText(text: string) {
     if (text === this.text) return
     this.text = text
+    this.requestUpdate?.()
+  }
+
+  setRight(right: boolean) {
+    if (right === this.right) return
+    this.right = right
     this.requestUpdate?.()
   }
 

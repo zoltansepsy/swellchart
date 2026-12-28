@@ -19,6 +19,8 @@ interface CountFactsProps {
   /** Distances are measured from it; hidden while it is null. */
   lastClose: LastClose | null
   decimals: number
+  /** In a replay nothing is judged: the count's waves are today's. */
+  replay?: boolean
   /** Decimals of the distances in percent. */
   pctDecimals: number
   /** The first of the count's targets that are shown here. */
@@ -35,12 +37,13 @@ export function CountFacts({
   pctDecimals,
   targets,
   edges,
+  replay = false,
 }: CountFactsProps) {
   const price = s.invalidation.price
   const p = (n: number) => formatPrice(n, decimals)
   const close = lastClose?.price ?? null
   const pct = (n: number) => pctFrom(n, close!)
-  const allReached = allReachedNote(s, decimals, lastClose)
+  const allReached = replay ? null : allReachedNote(s, decimals, lastClose)
   return (
     <div className="flex flex-col gap-1">
       {/* The hints stay pressable on a card that is one big button. */}
@@ -56,7 +59,7 @@ export function CountFacts({
         {targets.map((t, i) => {
           const low = Math.min(...t.zone)
           const high = Math.max(...t.zone)
-          const reached = targetReached(s, t.zone, lastClose)
+          const reached = !replay && targetReached(s, t.zone, lastClose)
           let note: string | undefined = reached ? label('target-passed') : undefined
           if (close !== null) {
             const near = close < low ? low : close > high ? high : close

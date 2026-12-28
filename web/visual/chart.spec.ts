@@ -56,6 +56,16 @@ const SHOTS: Shot[] = [
   { story: 'chart-label-layer--huge-prices', viewports: BOTH, themes: ['dark'] },
   { story: 'chart-label-layer--two-positions', viewports: BOTH, themes: ['dark'] },
   { story: 'chart-label-layer--two-positions-phone', viewports: ['phone'], themes: ['dark'] },
+  { story: 'chart-phone--crowded', viewports: ['phone'], themes: THEMES },
+  { story: 'chart-phone--candles-failed', viewports: ['phone'], themes: ['dark'] },
+  { story: 'chart-phone--no-candles', viewports: ['phone'], themes: ['dark'] },
+  { story: 'chart-phone--no-new-price', viewports: ['phone'], themes: ['dark'] },
+  { story: 'chart-phone--arrives-late', viewports: ['phone'], themes: ['dark'] },
+  { story: 'chart-phone--connection-lost', viewports: ['phone'], themes: ['dark'] },
+  { story: 'chart-phone--no-counts-on-length', viewports: ['phone'], themes: ['dark'] },
+  { story: 'chart-phone--market-without-counts', viewports: ['phone'], themes: ['dark'] },
+  { story: 'chart-phone--counts-switched-off', viewports: ['phone'], themes: ['dark'] },
+  { story: 'chart-phone--loading', viewports: ['phone'], themes: ['dark'], noReady: true },
 ]
 
 for (const { story, viewports, themes, palette = 'standard', noReady } of SHOTS) {
@@ -69,6 +79,21 @@ for (const { story, viewports, themes, palette = 'standard', noReady } of SHOTS)
       })
     }
   }
+}
+
+// The smallest phone, with the most under its chart, and a turned phone with its one line.
+const SIZED = [
+  { story: 'chart-phone--two-positions', width: 360, height: 640 },
+  { story: 'chart-phone--landscape', width: 844, height: 390 },
+]
+
+for (const { story, width, height } of SIZED) {
+  test(`${story} at ${width}x${height}, dark`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    await openStory(page, story, { theme: 'dark' })
+    await settle(page)
+    await expect(page).toHaveScreenshot(`${story}-${width}x${height}-dark.png`)
+  })
 }
 
 // A stored bar replacing a streamed one, zoomed out below 1 px per bar (conflation on): the chart

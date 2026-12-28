@@ -104,6 +104,8 @@ interface UiState {
   togglePane: (pane: ChartPane) => void
   /** Selects one item and opens whichever detail surface the current layout shows. */
   select: (selection: Selection) => void
+  /** Chooses without opening any details: the phone's count chips. */
+  choose: (selection: Selection) => void
   clearSelection: () => void
   setScenarioOrder: (ids: readonly string[], implicit?: string | null) => void
   cycleScenario: (step: 1 | -1) => void
@@ -253,6 +255,7 @@ export const useUi = create<UiState>()(
           ...(mode === 'phone' ? {} : uncopilot),
         })
       },
+      choose: (selection) => set({ selection }),
       clearSelection: () => set((s) => ({ selection: null, ...closeDetails(s) })),
       setScenarioOrder: (scenarioOrder, implicit = null) =>
         set({ scenarioOrder, scenarioImplicit: implicit }),

@@ -1,12 +1,12 @@
 import { Bot, ChevronDown, PanelBottom, PanelRight, Search, Settings } from 'lucide-react'
-import { NavLink } from 'react-router'
+import { NavLink, useLocation } from 'react-router'
 
 import type { LayoutMode } from '@/app/layout'
 import { HeaderNav } from '@/app/shell/ScreenNav'
 import { TimeframePicker } from '@/app/shell/TimeframePicker'
 import { IconButton } from '@/components/IconButton'
 import { Button } from '@/components/ui/button'
-import { instrumentName, useInstruments } from '@/features/instruments/instruments'
+import { instrumentName, shortName, useInstruments } from '@/features/instruments/instruments'
 import { ConnectionStatus } from '@/features/live/ConnectionStatus'
 import { NotificationTray } from '@/features/live/NotificationTray'
 import { modKeyLabel } from '@/lib/platform'
@@ -27,10 +27,13 @@ function Logo({ withName }: { withName: boolean }) {
 function MarketButton({
   onClick,
   pressed,
+  short,
   className,
 }: {
   onClick: () => void
   pressed?: boolean
+  /** A phone: the short name only; the venue and the candle length stand by the chart. */
+  short?: boolean
   className?: string
 }) {
   const instrument = useUi((s) => s.instrument)
@@ -46,13 +49,13 @@ function MarketButton({
       className={cn('min-w-0 shrink', className)}
       aria-pressed={pressed}
       // In two parts for the eye; read as one line.
-      aria-label={`${name} · ${timeframe}`}
+      aria-label={short ? `${name}, ${timeframe}. Choose market` : `${name} · ${timeframe}`}
       onClick={onClick}
     >
       {/* Only the name is cut: the timeframe stays. */}
       <span className="price flex max-w-[16rem] min-w-0">
-        <span className="truncate">{name}</span>
-        <span className="shrink-0 whitespace-pre"> · {timeframe}</span>
+        <span className="truncate">{short && found ? shortName(found) : name}</span>
+        {!short && <span className="shrink-0 whitespace-pre"> · {timeframe}</span>}
       </span>
       <ChevronDown aria-hidden />
     </Button>
@@ -91,6 +94,8 @@ function SettingsLink() {
 
 /** The top bar. What it holds depends on the layout (spec: Layout). */
 export function ShellHeader({ mode }: { mode: LayoutMode }) {
+  // Elsewhere nothing else says the venue and the candle length.
+  const onChart = useLocation().pathname === '/chart'
   const inspectorOpen = useUi((s) => s.inspectorOpen)
   const setInspectorOpen = useUi((s) => s.setInspectorOpen)
   const drawerOpen = useUi((s) => s.drawerOpen)
@@ -189,7 +194,7 @@ export function ShellHeader({ mode }: { mode: LayoutMode }) {
       {mode === 'phone' && (
         <>
           <Logo withName={false} />
-          <MarketButton className="px-1" onClick={() => setMarketSheetOpen(true)} />
+          <MarketButton short={onChart} className="px-1" onClick={() => setMarketSheetOpen(true)} />
           <div className="ml-auto flex items-center gap-0.5">
             <SearchButton withLabel={false} />
             <NotificationTray />

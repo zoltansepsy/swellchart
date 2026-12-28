@@ -1,3 +1,4 @@
+import { useLayout } from '@/app/layout'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
@@ -139,6 +140,7 @@ export function GapBandsLayer({ owner, look, bands, gaps, primary, summary }: Pr
     })
   }, [bands, store])
 
+  const phone = useLayout().mode === 'phone'
   const spots = useMemo(
     () =>
       gapSpots(
@@ -149,6 +151,7 @@ export function GapBandsLayer({ owner, look, bands, gaps, primary, summary }: Pr
           selected: selectedId,
           price: store.getState().latest?.bar.close ?? null,
           first: near ? near.split(' ') : [],
+          phone,
         },
         {
           x: (time) => {
@@ -165,7 +168,7 @@ export function GapBandsLayer({ owner, look, bands, gaps, primary, summary }: Pr
           size: () => chart.paneSize(0),
         },
       ),
-    [bands, look, selectedId, near, controller, candles, chart, store],
+    [bands, look, selectedId, near, controller, candles, chart, store, phone],
   )
   useSpots(owner, spots)
 

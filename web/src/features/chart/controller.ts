@@ -1,4 +1,5 @@
 import {
+  type AutoscaleInfo,
   CandlestickSeries,
   ColorType,
   CrosshairMode,
@@ -15,6 +16,7 @@ import {
   type TickMarkType,
   type UTCTimestamp,
 } from 'lightweight-charts'
+import { scaleRange } from '@/features/chart/scaleRange'
 import type { StoreApi } from 'zustand/vanilla'
 
 import { currentBarSpacing } from '@/features/chart/barSpacing'
@@ -120,6 +122,16 @@ export class ChartController {
   private rsiState: RsiState | null = null
   private macdState: MacdState | null = null
   private legendBottom = 0
+  private phoneScale = false
+  private readonly bottomRows = new Map<string, () => number>()
+  private compactVolume = false
+  private folded = false
+  /** Levels a layer wants in the phone's view under the same rule as the own ones. */
+  private readonly phoneLevels = new Map<string, readonly number[]>()
+  private ownLevels: readonly (number | null)[] = []
+  /** While compact: whether volume is shown, and the height it was fitted to. */
+  private volumeShown = false
+  private fittedRoom = -1
   private appliedTop = -1
   private appliedBottom = 0.08
   /** Volume, RSI and MACD updates for the forming bar wait here (see `deferTail`). */
@@ -275,7 +287,10 @@ export class ChartController {
     // is a fraction of it, so it is re-derived whenever the pane is laid out again.
     panes[PANE.price]?.attachPrimitive({
       paneViews: () => [],
-      updateAllViews: () => this.applyTopMargin(),
+      updateAllViews: () => {
+        this.applyTopMargin()
+        this.fitVolume()
+      },
     })
     this.applyPaneVisibility()
 
@@ -520,8 +535,106 @@ export class ChartController {
     this.applyTopMargin()
   }
 
-  private applyTopMargin() {
+  /**
+   * The phone's price scale: the visible candles, and of `wanted` what leaves them most of the
+   * height (see `scaleRange`), with fixed room above and below. null: the usual scale.
+   */
+  setPhoneScale(wanted: readonly (number | null)[] | null) {
     if (this.destroyed) return
+    this.phoneScale = wanted !== null
+    this.ownLevels = wanted ?? []
+    // In the low panes of a phone the top number of a scale was cut in half.
+    this.chart.applyOptions({ rightPriceScale: { entireTextOnly: this.phoneScale } })
+    this.appliedTop = -1
+    this.candles.applyOptions({
+      autoscaleInfoProvider:
+        wanted === null
+          ? undefined
+          : (original: () => AutoscaleInfo | null) => {
+              const found = original()
+              if (!found?.priceRange) return found
+              const { minValue, maxValue } = found.priceRange
+              const log = this.candles.priceScale().options().mode === PriceScaleMode.Logarithmic
+              const levels = [...this.ownLevels, ...[...this.phoneLevels.values()].flat()]
+              const range = scaleRange({ min: minValue, max: maxValue }, levels, [], log)
+              return {
+                priceRange: { minValue: range.min, maxValue: range.max },
+                margins: {
+                  above: 30,
+                  below: Math.max(34, ...[...this.bottomRows.values()].map((row) => row())),
+                },
+              }
+            },
+    })
+    if (this.phoneScale) {
+      this.candles.priceScale().applyOptions({ scaleMargins: { top: 0, bottom: 0 } })
+    } else this.applyTopMargin()
+  }
+
+  /**
+   * What a layer's names along the bottom of the price pane need now, in pixels: 0 with none in
+   * view. The phone's scale leaves that free of candles. null: the layer is gone.
+   */
+  setBottomRow(owner: string, height: (() => number) | null) {
+    if (this.destroyed) return
+    if (height) this.bottomRows.set(owner, height)
+    else this.bottomRows.delete(owner)
+    // Any option of the series makes the scale ask again.
+    if (this.phoneScale) this.candles.applyOptions({})
+  }
+
+  /** A layer's levels for the phone's scale (a selected plan's). null: the layer is gone. */
+  setPhoneLevels(owner: string, prices: readonly number[] | null) {
+    if (this.destroyed) return
+    if (prices) this.phoneLevels.set(owner, prices)
+    else this.phoneLevels.delete(owner)
+    if (this.phoneScale) this.candles.applyOptions({})
+  }
+
+  /**
+   * A low phone screen with much to show under it: the RSI and MACD panes give their room to the
+   * candles, and their values stand in one line. Both stay computed and switched on.
+   */
+  setFoldedIndicators(on: boolean) {
+    if (this.destroyed || on === this.folded) return
+    this.folded = on
+    this.applyPaneVisibility()
+  }
+
+  /**
+   * A low phone screen: volume is 48 px, and is closed while the price pane would still be under
+   * 240 px. The setting of the volume pane stays as it is.
+   */
+  setCompactVolume(on: boolean) {
+    if (this.destroyed || on === this.compactVolume) return
+    this.compactVolume = on
+    // In a low pane the library's logo, bottom left, would lie over the volume title.
+    this.titles[0]?.setRight(on)
+    this.applyPaneVisibility()
+    if (on) return this.fitVolume()
+    const panes = this.chart.panes()
+    panes[PANE.price]?.setStretchFactor(3)
+    panes[PANE.volume]?.setStretchFactor(1)
+  }
+
+  private fitVolume() {
+    if (this.destroyed || !this.compactVolume || !this.panes.volume) return
+    // The panes' own heights: `paneSize` throws for a pane that is not drawn yet.
+    const panes = this.chart.panes()
+    const price = panes[PANE.price]?.getHeight() ?? 0
+    if (price <= 0) return
+    const room = price + (this.volumeShown ? (panes[PANE.volume]?.getHeight() ?? 0) : 0)
+    // Showing and hiding the pane moves its separator, a pixel or two: not a new fit.
+    if (Math.abs(room - this.fittedRoom) <= 4) return
+    this.fittedRoom = room
+    this.volumeShown = room - 48 >= 240
+    const pane = panes[PANE.volume]
+    pane?.setVisible(this.volumeShown)
+    if (this.volumeShown) pane?.setHeight(48)
+  }
+
+  private applyTopMargin() {
+    if (this.destroyed || this.phoneScale) return
     const height = this.chart.paneSize(PANE.price).height
     if (height <= 0) return
     const top = this.legendBottom > 0 ? (this.legendBottom + 8) / height : 0.18
@@ -538,8 +651,10 @@ export class ChartController {
   private applyPaneVisibility() {
     const panes = this.chart.panes()
     panes[PANE.volume]?.setVisible(this.panes.volume)
-    panes[PANE.rsi]?.setVisible(this.panes.rsi)
-    panes[PANE.macd]?.setVisible(this.panes.macd)
+    panes[PANE.rsi]?.setVisible(this.panes.rsi && !this.folded)
+    panes[PANE.macd]?.setVisible(this.panes.macd && !this.folded)
+    this.volumeShown = this.panes.volume
+    this.fittedRoom = -1
   }
 
   // ---- data ----------------------------------------------------------------------------------

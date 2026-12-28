@@ -14,3 +14,7 @@ export const ABOVE_STRIP = STRIP_GAP + SPOT_HEIGHT + 3
 export const RELEASE_LABEL_HEIGHT = SPOT_HEIGHT
 /** How far above the edge the news marks' lowest pixel is. */
 export const ABOVE_RELEASES = ABOVE_STRIP + RELEASE_LABEL_HEIGHT + 3
+
+/** What the rows up to the release names, and up to the news marks, take off the bottom. */
+export const RELEASE_ROW = ABOVE_STRIP + RELEASE_LABEL_HEIGHT + 4
+export const NEWS_ROW = ABOVE_RELEASES + SPOT_HEIGHT + 4

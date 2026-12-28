@@ -1,25 +1,21 @@
 import { CandlestickChart, Loader2 } from 'lucide-react'
 import { Fragment, type ReactNode } from 'react'
 
-import { PHONE_LANDSCAPE_QUERY } from '@/app/layout'
 import { EmptyState } from '@/components/EmptyState'
 import { ErrorState } from '@/components/ErrorState'
 import { ChartSkeleton } from '@/components/Skeletons'
 import { Button } from '@/components/ui/button'
 import { ChartLegend } from '@/features/chart/ChartLegend'
-import { PhoneLegend } from '@/features/chart/PhoneLegend'
-import type { PhoneNotesSlot } from '@/features/chart/PhoneNotes'
 import { PriceChart } from '@/features/chart/PriceChart'
 import { baseSymbol } from '@/features/gaps/chart/markets'
 import type { CandlesState } from '@/features/chart/useCandles'
-import { delayText, instrumentName, shortName } from '@/features/instruments/instruments'
+import { delayText, instrumentName } from '@/features/instruments/instruments'
 import type { LiveTailStore } from '@/features/prices/liveTail'
 import type { LiveStatus } from '@/features/prices/useLiveCandles'
 import type { Timeframe } from '@/lib/contract'
-import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { decimalsForTick } from '@/lib/format'
 import type { Instrument } from '@/lib/market'
-import { useUi, type ChartPane } from '@/stores/ui'
+import type { ChartPane } from '@/stores/ui'
 import { useWholeCount } from '@/features/scenarios/chart/wholeCount'
 
 interface ChartViewProps {
@@ -41,8 +37,8 @@ interface ChartViewProps {
   legendExtra?: readonly LegendSlot[]
   /** Replay: the legend and the screen-reader summary say which bars these are, not "live". */
   replay?: { label: string }
-  /** A phone in portrait: what stays on the chart under the price, the warnings first of all. */
-  phoneNotes?: PhoneNotesSlot
+  /** A phone: no legend and no notices over the chart; the rows around it say them. */
+  bare?: boolean
 }
 
 export interface LegendSlot {
@@ -64,10 +60,8 @@ export function ChartView({
   overlays,
   legendExtra,
   replay,
-  phoneNotes,
+  bare = false,
 }: ChartViewProps) {
-  const phone = useUi((s) => s.layoutMode === 'phone')
-  const landscape = useMediaQuery(PHONE_LANDSCAPE_QUERY)
   // "Whole count" says itself that it is loading older prices.
   const wholeCountLoading = useWholeCount((s) => s.loading)
   const name = instrumentName(instrument)
@@ -82,16 +76,6 @@ export function ChartView({
       : live.status === 'unavailable'
         ? 'Prices update every minute.'
         : 'Prices update live.'
-
-  const legend = {
-    name,
-    stream: live.status,
-    feedStale,
-    statusOverride: replay?.label,
-    delay,
-    children:
-      slots.length > 0 && slots.map((slot) => <Fragment key={slot.owner}>{slot.node}</Fragment>),
-  }
 
   return (
     <div className="relative size-full">
@@ -108,10 +92,17 @@ export function ChartView({
         logScale={logScale}
         quiet={quiet}
       >
-        {phone && !landscape ? (
-          <PhoneLegend {...legend} symbol={shortName(instrument)} notes={phoneNotes} />
-        ) : (
-          <ChartLegend {...legend} />
+        {!bare && (
+          <ChartLegend
+            name={name}
+            stream={live.status}
+            feedStale={feedStale}
+            statusOverride={replay?.label}
+            delay={delay}
+          >
+            {slots.length > 0 &&
+              slots.map((slot) => <Fragment key={slot.owner}>{slot.node}</Fragment>)}
+          </ChartLegend>
         )}
         {overlays}
       </PriceChart>
@@ -135,7 +126,7 @@ export function ChartView({
         </div>
       )}
 
-      {candles.loadingOlder && !wholeCountLoading && (
+      {!bare && candles.loadingOlder && !wholeCountLoading && (
         <div
           role="status"
           className="absolute bottom-10 left-14 z-10 inline-flex items-center gap-2 rounded-md bg-chart-background/85 px-2 py-1 text-xs text-muted-foreground"
@@ -144,7 +135,7 @@ export function ChartView({
           Loading older bars…
         </div>
       )}
-      {candles.olderError !== null && !candles.loadingOlder && (
+      {!bare && candles.olderError !== null && !candles.loadingOlder && (
         <div
           role="status"
           className="absolute bottom-10 left-14 z-10 inline-flex items-center gap-2 rounded-md bg-chart-background/85 px-2 py-1 text-xs"

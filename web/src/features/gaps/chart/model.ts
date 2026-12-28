@@ -46,6 +46,8 @@ export interface Band {
   label: string
   /** The name without the level, for when the full one does not fit. */
   shortLabel: string
+  /** "CME gap 26 Dec": the name alone, for a phone without room for how much is filled. */
+  name?: string
   approximate: boolean
 }
 
@@ -94,6 +96,7 @@ export function cmeBands(
       label: `${cmeName(g, o.timeZone)}, ${o.approximate ? '≈' : ''}${formatPrice(target, o.decimals)}, ${formatFillPct(g.fill_pct)} filled`,
       approximate: o.approximate,
       shortLabel: `${cmeName(g, o.timeZone)}, ${formatFillPct(g.fill_pct)} filled`,
+      name: cmeName(g, o.timeZone),
     })
   }
   return bands.sort((a, b) => a.from - b.from)

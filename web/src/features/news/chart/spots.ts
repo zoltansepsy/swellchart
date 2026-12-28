@@ -9,6 +9,8 @@ export const newsName = (count: number) => `${count} news`
 export interface Where {
   x: (bar: number) => number | null
   size: () => { width: number; height: number }
+  /** A phone names a mark also next to the newest candle, where its scale keeps a row for it. */
+  phone?: boolean
 }
 
 /**
@@ -21,6 +23,7 @@ export function newsSpots(groups: readonly MarkGroup[], where: Where): SpotLabel
     text: newsName(group.marks.length),
     tone: 'muted',
     look: 'outline',
+    atNewest: where.phone,
     rank: 15.5 + i / 10_000,
     places: (w, h) => {
       const x = where.x(group.bar)

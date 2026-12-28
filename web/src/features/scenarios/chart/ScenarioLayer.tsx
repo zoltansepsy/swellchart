@@ -21,6 +21,7 @@ import {
   parseObjectId,
   summarySentence,
 } from '@/features/scenarios/chart/drawing'
+import { useReachedTargets } from '@/features/scenarios/chart/useReachedTargets'
 import { countSpots } from '@/features/scenarios/chart/spots'
 import { useWholeCount } from '@/features/scenarios/chart/wholeCount'
 import { hasLevel } from '@/features/scenarios/format'
@@ -36,6 +37,8 @@ interface ScenarioLayerProps {
   highlighted: Scenario | null
   /** How many counts are stored for the timeframe (for "count 3 of 8"); defaults to `shown`. */
   total?: number
+  /** Leaves out the targets price has been at. */
+  hidePassed?: boolean
 }
 
 /** Whose explanation the card of a part shows. */
@@ -53,9 +56,17 @@ const termOf = (part: string): TermKey =>
  * bands, readout levels, the screen-reader sentence and click and hover handling. Render it as a
  * child of the chart (ChartView's `overlays`).
  */
-export function ScenarioLayer({ shown, highlighted, total }: ScenarioLayerProps) {
+export function ScenarioLayer({ shown, highlighted, total, hidePassed }: ScenarioLayerProps) {
   const { controller, store, decimals } = useChart()
-  const drawing = useMemo(() => buildDrawing(shown, highlighted), [shown, highlighted])
+  // Asked for as a whole, every wave of the count has to be named, and every target drawn.
+  const id = highlighted?.scenario_id
+  const whole = useWholeCount((s) => s.done && s.request?.scenario.scenario_id === id)
+  const hide = hidePassed && !whole
+  const passed = useReachedTargets(hide ? highlighted : null)
+  const drawing = useMemo(
+    () => buildDrawing(shown, highlighted, passed, hide),
+    [shown, highlighted, passed, hide],
+  )
   const primitive = useSeriesPrimitive(
     useMemo(
       () => new WavePrimitive({ timeToLogical: (t) => controller.timeToLogical(t) }),
@@ -97,9 +108,6 @@ export function ScenarioLayer({ shown, highlighted, total }: ScenarioLayerProps)
     },
   })
 
-  // Asked for as a whole, every wave of the count has to be named.
-  const id = highlighted?.scenario_id
-  const whole = useWholeCount((s) => s.done && s.request?.scenario.scenario_id === id)
   // The label layout asks for the places whenever the view changes.
   const spots = useMemo(
     () =>

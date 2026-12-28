@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 
 import { PositionChip } from '@/features/account/chart/PositionChip'
 import { PositionLayer } from '@/features/account/chart/PositionLayer'
-import { PhoneNotes } from '@/features/chart/PhoneNotes'
+import { PhoneLayout } from '@/features/chart/bar/PhoneLayout'
+import { PhoneRows } from '@/features/chart/bar/PhoneRows'
+import type { PhoneSlots } from '@/features/chart/bar/rows'
 import { PlanOverlay } from '@/features/plans/chart/PlanOverlay'
 import { ScenarioLayer } from '@/features/scenarios/chart/ScenarioLayer'
 import { ScenarioPicker } from '@/features/scenarios/chart/ScenarioPicker'
@@ -107,7 +109,8 @@ function WholeCount({
   data: ReturnType<typeof history>
   mine?: boolean
 }) {
-  useState(() => useUi.setState({ layoutMode: window.innerWidth < 640 ? 'phone' : 'desktop' }))
+  const [phone] = useState(() => window.innerWidth < 640)
+  useState(() => useUi.setState({ layoutMode: phone ? 'phone' : 'desktop' }))
   const log = useWholeCount((s) => s.logScale)
   useEffect(() => useWholeCount.getState().show(count), [count])
   const picked: ChartScenarios = {
@@ -121,41 +124,49 @@ function WholeCount({
     shown: [count],
     highlighted: count,
   }
-  return (
+  const chart = (slots?: PhoneSlots) => (
     <ChartStory
       instrument={PERP}
       timeframe={tf}
       candles={candlesState(bars, { hasOlder: false, key: `${PERP.key}|${tf}` })}
       log={log}
       forming={false}
-      phoneNotes={(warnings, reading, button) => (
-        <PhoneNotes
-          instrument={PERP}
-          scenarios={picked}
-          showScenarios
-          priceWarnings={warnings}
-          reading={reading}
-          button={button}
-        />
-      )}
+      bare={phone}
+      fill={phone}
       legendExtra={[
         { owner: 'scenarios', node: <ScenarioPicker state={picked} decimals={2} /> },
         { owner: 'positions', node: mine ? <PositionChip instrument={PERP} /> : null },
       ]}
       overlays={
         <>
-          <ScenarioLayer shown={[count]} highlighted={count} total={1} />
+          {slots && (
+            <PhoneRows
+              slots={slots}
+              instrument={PERP}
+              scenarios={picked}
+              stream="live"
+              loading={false}
+            />
+          )}
+          <ScenarioLayer shown={[count]} highlighted={count} total={1} hidePassed={phone} />
           <WholeCountLayer
             counts={picked}
             olderFailed={false}
             hasOlder={false}
             loadingOlder={false}
+            row={phone ? (slots?.view ?? null) : undefined}
           />
           {mine && <PositionLayer instrument={PERP} />}
           {mine && <PlanOverlay plan={planFromBars(bars, tf)} series="perp" revealKey={null} />}
         </>
       }
     />
+  )
+  if (!phone) return chart()
+  return (
+    <div className="h-dvh">
+      <PhoneLayout instrument={PERP.key} chart={chart} />
+    </div>
   )
 }
 

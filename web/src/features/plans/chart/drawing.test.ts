@@ -111,8 +111,8 @@ describe('a moving entry', () => {
     expect(path.at(-1)!.price).toBe(96_720)
     expect(drawn.lines[0]!.price).toBe(97_400)
     expect(drawn.guide!.map((p) => p.price)).toEqual([99_560, 97_960, 97_480])
-    expect(drawn.autoscale.max).toBe(102_000)
-    expect(drawn.autoscale.min).toBe(95_900)
+    expect(drawn.autoscale!.max).toBe(102_000)
+    expect(drawn.autoscale!.min).toBe(95_900)
   })
 
   it('uses the spot equivalents on the spot chart', () => {

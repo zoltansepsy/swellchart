@@ -1,5 +1,6 @@
 import { Loader2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 
 import { Button } from '@/components/ui/button'
 import { SPAN_MIN_BAR_SPACING } from '@/features/chart/controller'
@@ -13,6 +14,7 @@ import {
   useWholeCount,
 } from '@/features/scenarios/chart/wholeCount'
 import type { Scenario } from '@/lib/contract'
+import { cn } from '@/lib/utils'
 import { useUi } from '@/stores/ui'
 
 interface Phase {
@@ -48,19 +50,25 @@ function describe(
 /**
  * Carries out "show the whole count" on this chart: loads older pages until the count's first
  * point is in, zooms out to it, says so in one line and offers the way back. A child of the chart.
- * `olderFailed`: the chart's own line says that older bars could not be loaded.
+ * `olderFailed`: older bars could not be loaded; the chart's own line says so, except on a phone.
+ * `row`: a phone's row beside the chart, in place of a line over it (null until it is there).
  */
 export function WholeCountLayer({
   counts,
   olderFailed,
   hasOlder,
   loadingOlder,
+  row,
+  onRetry,
 }: {
   counts: Counts
   olderFailed: boolean
   hasOlder: boolean
   loadingOlder: boolean
+  row?: HTMLElement | null
+  onRetry?: () => void
 }) {
+  const inRow = row !== undefined
   const { chart, controller, store, timeframe } = useChart()
   const request = useWholeCount((s) => s.request)
   const logScale = useWholeCount((s) => s.logScale)
@@ -192,11 +200,12 @@ export function WholeCountLayer({
 
   // No chart name lies under the line, and no candle where the price pane reaches under it.
   const line = useRef<HTMLDivElement>(null)
-  const visible =
-    !!request && phase?.id === request.id && !(phase.name === 'loading' && olderFailed)
+  const failedLoad = phase?.name === 'loading' && olderFailed
+  const visible = !!request && phase?.id === request.id && (inRow || !failedLoad)
   useEffect(() => {
     const el = line.current
-    if (!el || !visible) return
+    // A row beside the chart covers nothing of it.
+    if (!el || !visible || inRow) return
     const measure = () => {
       const outer = el.parentElement!
       const y = outer.offsetTop + el.offsetTop
@@ -213,7 +222,7 @@ export function WholeCountLayer({
       controller.labels.setReserved('whole-count', [])
       controller.setFooterTop(null)
     }
-  }, [controller, visible])
+  }, [controller, visible, inRow])
 
   // A request that was taken up ends with the screen, carried out or not.
   useEffect(
@@ -225,7 +234,8 @@ export function WholeCountLayer({
 
   const view =
     visible && phase.name === 'shown' ? describe(counts, request.scenario, inView, phase.cut) : null
-  const loading = visible && phase.name === 'loading'
+  const loading = visible && phase.name === 'loading' && !failedLoad
+  const failedHere = visible && failedLoad
   const logged = !!view?.whole && logScale
   const size = phone ? 'h-10 px-3' : undefined
 
@@ -239,47 +249,63 @@ export function WholeCountLayer({
     // The user may have turned their own log scale on meanwhile.
     if (useUi.getState().logScale) useUi.getState().toggleLogScale()
   }
+  const content = (
+    <div
+      ref={line}
+      className={
+        visible
+          ? cn(
+              'flex flex-wrap items-center justify-center gap-x-3 gap-y-1 py-1 text-xs',
+              inRow
+                ? 'border-t px-3'
+                : 'pointer-events-auto rounded-md border bg-chart-background/95 px-2',
+            )
+          : 'contents'
+      }
+    >
+      {loading && <Loader2 className="size-3 animate-spin" aria-hidden />}
+      {/* Always there, so that a screen reader hears what comes into it. */}
+      <span role="status" className={phone && view ? 'basis-full text-center' : undefined}>
+        {loading && 'Loading older prices to show the whole count'}
+        {failedHere && 'Older prices could not be loaded'}
+        {view?.text}
+        {logged && (phone ? ', log scale' : ', on a log scale')}
+      </span>
+      {failedHere && (
+        <Button size="xs" variant="outline" className={size} onClick={onRetry}>
+          Try again
+        </Button>
+      )}
+      {view?.offer && (
+        <Button
+          size="xs"
+          variant="outline"
+          className={size}
+          onClick={() => useWholeCount.getState().show(view.offer!)}
+        >
+          Whole count
+        </Button>
+      )}
+      {logged && (
+        <Button size="xs" variant="outline" className={size} onClick={normal}>
+          {phone ? 'Normal scale' : 'Use the normal scale'}
+        </Button>
+      )}
+      {(view || failedHere) && (
+        <Button size="xs" variant="secondary" className={size} onClick={back}>
+          {phone ? 'Newest bars' : 'Back to the newest bars'}
+        </Button>
+      )}
+    </div>
+  )
+  const testId = visible ? 'whole-count' : undefined
+  if (inRow) return row && createPortal(<div data-testid={testId}>{content}</div>, row)
   return (
     <div
       className="pointer-events-none absolute right-16 bottom-20 left-2 z-10 flex justify-center"
-      data-testid={visible ? 'whole-count' : undefined}
+      data-testid={testId}
     >
-      <div
-        ref={line}
-        className={
-          visible
-            ? 'pointer-events-auto flex flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-md border bg-chart-background/95 px-2 py-1 text-xs'
-            : 'contents'
-        }
-      >
-        {loading && <Loader2 className="size-3 animate-spin" aria-hidden />}
-        {/* Always there, so that a screen reader hears what comes into it. */}
-        <span role="status" className={phone && view ? 'basis-full text-center' : undefined}>
-          {loading && 'Loading older prices to show the whole count'}
-          {view?.text}
-          {logged && (phone ? ', log scale' : ', on a log scale')}
-        </span>
-        {view?.offer && (
-          <Button
-            size="xs"
-            variant="outline"
-            className={size}
-            onClick={() => useWholeCount.getState().show(view.offer!)}
-          >
-            Whole count
-          </Button>
-        )}
-        {logged && (
-          <Button size="xs" variant="outline" className={size} onClick={normal}>
-            {phone ? 'Normal scale' : 'Use the normal scale'}
-          </Button>
-        )}
-        {view && (
-          <Button size="xs" variant="secondary" className={size} onClick={back}>
-            {phone ? 'Newest bars' : 'Back to the newest bars'}
-          </Button>
-        )}
-      </div>
+      {content}
     </div>
   )
 }

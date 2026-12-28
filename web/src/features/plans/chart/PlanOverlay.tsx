@@ -60,10 +60,20 @@ export function PlanOverlay({
       [controller],
     ),
   )
+  const phone = useUi((s) => s.layoutMode === 'phone')
   useEffect(() => {
-    primitive.setDrawing(drawing)
+    // A phone's scale keeps the candles large: the plan's levels are pulled in by its one rule.
+    primitive.setDrawing(phone ? { ...drawing, autoscale: null } : drawing)
     return () => primitive.setDrawing(null)
-  }, [primitive, drawing])
+  }, [primitive, drawing, phone])
+  useEffect(() => {
+    if (!phone) return undefined
+    controller.setPhoneLevels(
+      'plan',
+      drawing.levels.filter((l) => /:(entry|stop|t1)$/.test(l.id)).map((l) => l.price),
+    )
+    return () => controller.setPhoneLevels('plan', null)
+  }, [controller, drawing, phone])
   useLevels('plans', drawing.levels)
   const source = useMemo<MarkSource>(
     () => ({
