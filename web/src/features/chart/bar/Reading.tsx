@@ -93,6 +93,7 @@ function Candle({ unit }: { unit: string }) {
         >
           {change > 0 && <ArrowUp className="size-3" aria-hidden />}
           {change < 0 && <ArrowDown className="size-3" aria-hidden />}
+          <span className="mr-1 text-muted-foreground">Change</span>
           {formatPct(change)}
         </span>
       )}
