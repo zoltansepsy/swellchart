@@ -45,6 +45,7 @@ describe('ui store', () => {
         'showTrendFilter',
         'showReleases',
         'showNews',
+        'showMoves',
         'logScale',
         'panes',
         'drawerOpen',

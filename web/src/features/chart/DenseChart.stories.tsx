@@ -17,6 +17,7 @@ import { events, instruments, resetStores } from '@/test/fixtures'
 import { chartGapFixtures, fixturePivots, gapPage, seedGapQueries } from '@/test/gapFixtures'
 import { markedMarketContext } from '@/test/marketContextFixtures'
 import { mtfSummary, seedCandles } from '@/test/mtfFixtures'
+import { chartMoves, seedChartMoves } from '@/test/moveFixtures'
 import { mark, newsMarks, seedNews, seedNewsMarks, seedPanelNews } from '@/test/newsFixtures'
 import { allPlans, planFromBars, seedPlanQueries } from '@/test/planFixtures'
 import { Providers } from '@/test/Providers'
@@ -56,6 +57,8 @@ interface Variant {
   /** Every price scaled so that the last close is this one. */
   lastPrice?: number
   tickSize?: number
+  /** No unread alerts in the header. */
+  quiet?: boolean
 }
 
 const screens: RouteObject[] = [
@@ -220,6 +223,7 @@ function seed(variant: Variant) {
     seedTrendHistory(c)
     seedNews(c)
     seedPanelNews(c)
+    seedChartMoves(c, chartMoves)
     const end = bars.at(-1)!.time
     const marks = newsMarks({
       marks: Array.from({ length: 40 }, (_, i) =>
@@ -251,10 +255,11 @@ const meta = preview.meta({
   title: 'Chart/Dense',
   component: ShellLayout,
   parameters: { layout: 'fullscreen' },
+  excludeStories: ['denseStory'],
 })
 
 /** One story: everything on, plus what `variant` adds. */
-function dense(variant: Variant = {}) {
+export function denseStory(variant: Variant = {}) {
   const tf = variant.tf ?? '1d'
   const list: Instrument[] | undefined =
     variant.tickSize === undefined
@@ -276,7 +281,7 @@ function dense(variant: Variant = {}) {
           inspectorOpen: variant.select === 'inspector',
         })
       useLive.getState().setConnection('live')
-      for (const row of events.slice(0, 3)) useLive.getState().receive(row)
+      for (const row of events.slice(0, variant.quiet ? 0 : 3)) useLive.getState().receive(row)
     },
     render: () => (
       <Providers screens={screens} instruments={list} seed={seed(variant)}>
@@ -286,18 +291,18 @@ function dense(variant: Variant = {}) {
   }
 }
 
-export const Everything = meta.story(dense())
-export const PlanSelected = meta.story(dense({ select: 'plan' }))
-export const PlanDetails = meta.story(dense({ select: 'inspector' }))
-export const Hedge = meta.story(dense({ select: 'plan', hedge: true }))
-export const Corrections = meta.story(dense({ corrections: true }))
-export const FarLevels = meta.story(dense({ far: true }))
-export const SameEnds = meta.story(dense({ ends: true }))
-export const LongNames = meta.story(dense({ select: 'plan', longNames: true }))
+export const Everything = meta.story(denseStory())
+export const PlanSelected = meta.story(denseStory({ select: 'plan' }))
+export const PlanDetails = meta.story(denseStory({ select: 'inspector' }))
+export const Hedge = meta.story(denseStory({ select: 'plan', hedge: true }))
+export const Corrections = meta.story(denseStory({ corrections: true }))
+export const FarLevels = meta.story(denseStory({ far: true }))
+export const SameEnds = meta.story(denseStory({ ends: true }))
+export const LongNames = meta.story(denseStory({ select: 'plan', longNames: true }))
 export const TinyPrices = meta.story(
-  dense({ select: 'plan', lastPrice: 0.00001234, tickSize: 0.00000001 }),
+  denseStory({ select: 'plan', lastPrice: 0.00001234, tickSize: 0.00000001 }),
 )
 export const HugePrices = meta.story(
-  dense({ select: 'plan', lastPrice: 1_234_567.89, tickSize: 0.01 }),
+  denseStory({ select: 'plan', lastPrice: 1_234_567.89, tickSize: 0.01 }),
 )
-export const Indicators = meta.story(dense({ select: 'plan', indicators: true }))
+export const Indicators = meta.story(denseStory({ select: 'plan', indicators: true }))

@@ -576,6 +576,13 @@ describe('spot labels', () => {
     expect(asked).toEqual([false, false, false, true])
   })
 
+  it('counts the labels that come after folded levels, and places the others', () => {
+    const view = { width: 400, height: 200, measure, taken: [], leaders: [], levelsFolded: true }
+    const out = layoutSpots([spot('move', 50, 50, { afterLevels: true }), spot('b', 50, 90)], view)
+    expect(out.placed.map((p) => p.label.id)).toEqual(['b'])
+    expect([out.dropped, out.lost.map((l) => l.id)]).toEqual([1, ['move']])
+  })
+
   it('keeps labels off leader lines', () => {
     const line = { from: { x: 0, y: 55 }, to: { x: 200, y: 55 } }
     expect(spots([spot('on', 50, 50)], [], [line]).dropped).toBe(1)

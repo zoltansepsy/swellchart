@@ -20,6 +20,8 @@ import { ReleaseLayer } from '@/features/context/chart/ReleaseLayer'
 import { useGapNotice } from '@/features/gaps/notice'
 import { useInstruments } from '@/features/instruments/instruments'
 import { NewsLayer } from '@/features/news/chart/NewsLayer'
+import { MovesLayer } from '@/features/news/moves/chart/MovesLayer'
+import { useMoveFocusEnds } from '@/features/news/moves/focus'
 import { liveSourceFor } from '@/features/prices/sources'
 import { replayActiveFor, useReplay } from '@/features/mtf/replay/replayStore'
 import { useLiveCandles } from '@/features/prices/useLiveCandles'
@@ -72,6 +74,7 @@ export function ChartScreen() {
   const showTrendFilter = useUi((s) => s.showTrendFilter)
   const showReleases = useUi((s) => s.showReleases)
   const showNews = useUi((s) => s.showNews)
+  const showMoves = useUi((s) => s.showMoves)
   const wholeCountLoading = useWholeCount((s) => s.loading)
   const layoutMode = useUi((s) => s.layoutMode)
   const chartLayout = useUi((s) => s.chartLayout)
@@ -103,6 +106,13 @@ export function ChartScreen() {
   const scenarios = useChartScenarios(instrument?.key ?? null, timeframe, {
     enabled: showScenarios && !special,
   })
+
+  useMoveFocusEnds(
+    key,
+    timeframe,
+    special || !showMoves || candles.status === 'error',
+    candles.olderError !== null ? candles.olderErrorAt : 0,
+  )
 
   // Replay ends with the instrument it started on, and when this screen goes away.
   const lastKey = useRef(key)
@@ -171,6 +181,7 @@ export function ChartScreen() {
               ))}
             {showReleases && <ReleaseLayer />}
             {showNews && <NewsLayer key={instrument.key} />}
+            {showMoves && <MovesLayer key={instrument.key} instrument={instrument.key} />}
             {showRoadMap && <RoadMapLayer instrument={instrument} />}
             {showTrendFilter && <TrendStripLayer instrument={instrument} timeframe={timeframe} />}
             {showScenarios && scenarios.status === 'success' && (

@@ -22,6 +22,7 @@ import {
   columnBlocks,
   columnWidth,
   createColumn,
+  isSmallPane,
   layoutColumn,
   layoutSpots,
   leaderPath,
@@ -459,6 +460,7 @@ export class LabelLayer implements ISeriesPrimitive {
         leaders,
         yielding,
         covers: this.covers,
+        levelsFolded: isSmallPane(width, height) && !this.quiet && this.column.dropped > 0,
       })
       this.placedSpots = spots.placed
       this.pushed = new Set(spots.pushed.map((i) => yielding[i]!.slot))
@@ -961,6 +963,11 @@ export class LabelLayer implements ISeriesPrimitive {
     // The library reads no distance.
     const { distance: _, ...plain } = hit
     return plain as TouchHit
+  }
+
+  /** Where the layout put a spot's name, or null when it found no room. */
+  spotBox(id: string): Box | null {
+    return this.placedSpots.find((spot) => spot.members.some((m) => m.id === id)) ?? null
   }
 
   private boxAt(x: number, y: number, owner?: string, finger?: number): TouchHit | null {

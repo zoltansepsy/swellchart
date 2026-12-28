@@ -50,9 +50,9 @@ describe('LayerList', () => {
         <LayersMenu />
       </Providers>,
     )
-    const button = screen.getByRole('button', { name: /^Layers 7 on/ })
+    const button = screen.getByRole('button', { name: /^Layers 8 on/ })
     await userEvent.click(button)
     await userEvent.click(await screen.findByRole('switch', { name: 'News' }))
-    expect(button).toHaveTextContent('6 on')
+    expect(button).toHaveTextContent('7 on')
   })
 })

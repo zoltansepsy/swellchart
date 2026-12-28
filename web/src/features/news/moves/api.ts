@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
 
 import { fetchMoves } from '@/lib/moves'
 import { queryKeys } from '@/lib/queryKeys'
@@ -34,5 +34,31 @@ export function useMove(id: number, enabled: boolean) {
     },
     enabled,
     staleTime: 60_000,
+  })
+}
+
+/** The most one request gives. */
+export const SPAN_LIMIT = 100
+
+/** The times a chart shows, as ISO strings; no `until` while it reaches the newest candle. */
+export interface Span {
+  since: string
+  until?: string
+}
+
+export const spanKey = (span: Span | null) =>
+  [...movesKey, 'span', span?.since ?? null, span?.until ?? null] as const
+
+/** The moves of the span a chart shows, asked again every minute. */
+export function useSpanMoves(span: Span | null) {
+  return useQuery({
+    queryKey: spanKey(span),
+    queryFn: ({ signal }) => fetchMoves({ limit: SPAN_LIMIT, ...span! }, signal),
+    enabled: span !== null,
+    // The marks stay while a move of the chart asks for another span.
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
   })
 }

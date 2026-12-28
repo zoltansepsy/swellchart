@@ -44,6 +44,9 @@ const SAME_SPOT = 20
 export const SMALL_WIDTH = 420
 export const SMALL_HEIGHT = 240
 export const SMALL_LABELS = 6
+
+export const isSmallPane = (width: number, height: number) =>
+  width < SMALL_WIDTH && height < SMALL_HEIGHT
 /** The layout is made for this many spots in view; the best ranked are the ones placed. */
 export const MOST_SPOTS = 60
 const PADDING = 14
@@ -407,7 +410,7 @@ export function layoutColumn(rows: readonly LevelRow[], view: ColumnView, out: C
   out.into.fill(UNSHOWN)
   out.folded.fill(-1)
 
-  const small = width < SMALL_WIDTH && height < SMALL_HEIGHT
+  const small = isSmallPane(width, height)
   const stays = (row: LevelRow) =>
     small
       ? row.members.some((m) => m.stays || m.kind === 'price' || m.warn !== undefined)
@@ -619,6 +622,8 @@ export interface SpotView {
   leaders: readonly Segment[]
   /** Taken boxes, with their leader lines, that give way to a label that must be read. */
   yielding?: readonly { box: Box; leaders: readonly Segment[] }[]
+  /** A small pane has folded level labels: labels that come after them have no place. */
+  levelsFolded?: boolean
   /**
    * Whether a box would cover a candle: its body, or with `bodyOnly` false anything from its high
    * to its low.
@@ -775,6 +780,7 @@ export function layoutSpots(spots: readonly SpotLabel[], view: SpotView): Spots 
         const into = newest && target.x >= newest.x && target.x <= newest.x + newest.w
         if (newest && !into && crosses(leader, newest)) continue
       }
+      if (label.fits?.(box) === false) continue
       return { ...box, label, text, leader }
     }
     return null
@@ -788,7 +794,7 @@ export function layoutSpots(spots: readonly SpotLabel[], view: SpotView): Spots 
     // Its point is off the pane: nothing to name, and nothing dropped for want of room.
     if (label.places(spotWidth(label, label.text, measure), SPOT_HEIGHT).length === 0) continue
     // Far past what a pane can hold: counted, not tried, so that a zoom out stays smooth.
-    if (tried++ >= MOST_SPOTS) {
+    if (tried++ >= MOST_SPOTS || (view.levelsFolded && label.afterLevels)) {
       out.dropped += members.length
       out.lost.push(...members)
       continue

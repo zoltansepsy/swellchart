@@ -41,6 +41,23 @@ const SAMPLES: Partial<Record<TermKey, ReactNode>> = {
   'news-mark': (
     <span className="size-4 self-center rounded-full border-2 border-muted-foreground" />
   ),
+  // A mark's name on its plate, with the thin line to its candle.
+  'sudden-move': (
+    <svg viewBox="0 0 28 16" className="h-4 w-7">
+      <rect
+        x="1"
+        y="1"
+        width="18"
+        height="10"
+        rx="2"
+        className="fill-none stroke-muted-foreground"
+      />
+      <path
+        d="M10 3 V8 M7 6 L10 9 L13 6 M19 10 L26 15"
+        className="fill-none stroke-muted-foreground"
+      />
+    </svg>
+  ),
   // Turning points joined by a thin line.
   swing: (
     <svg viewBox="0 0 28 16" className="h-4 w-7">

@@ -66,7 +66,7 @@ export function LayerList({ onAsk }: { onAsk?: () => void }) {
       </div>
       {!bitcoin && (
         <p className="px-1 text-xs text-muted-foreground">
-          Wave counts, fair value gaps and the trend filter are for Bitcoin only.
+          Wave counts, fair value gaps, the trend filter and sudden moves are for Bitcoin only.
         </p>
       )}
       <PivotPicker />

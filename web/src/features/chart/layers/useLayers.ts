@@ -111,6 +111,17 @@ export function useLayers() {
       toggle: ui.toggleNews,
       draws: notWeekly,
     },
+    ...(bitcoin
+      ? [
+          {
+            term: 'sudden-move' as const,
+            name: `${label('sudden-move')}s`,
+            on: ui.showMoves,
+            toggle: ui.toggleMoves,
+            draws: notWeekly,
+          },
+        ]
+      : []),
   ]
   const logScale: Layer = {
     term: 'log-scale',

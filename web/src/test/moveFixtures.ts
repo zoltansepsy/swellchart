@@ -96,3 +96,27 @@ export function movesPage(moves: PriceMove[] = sampleMoves, more = false): Price
 export function seedMoves(client: QueryClient, page: PriceMoves = movesPage([])) {
   client.setQueryData(movesKey, { pages: [page], pageParams: [undefined] })
 }
+
+/** For a chart story: whatever span the chart asks for, it has these already. */
+export function seedChartMoves(client: QueryClient, moves: PriceMove[]) {
+  client.setQueryDefaults([...movesKey, 'span'], { initialData: movesPage(moves) })
+}
+
+const before = (hours: number) => new Date(Date.parse(NOW) - hours * 3_600_000).toISOString()
+
+/** One just now, one a day ago and three within an hour of each other: newest first. */
+export const chartMoves: PriceMove[] = [
+  sampleMoves[0]!,
+  move(24, before(17), { direction: 'up', size: 0.021, window_minutes: 15 }),
+  move(23, before(40), { size: 0.013 }),
+  move(22, before(40.4), { direction: 'up', size: 0.014 }),
+  move(21, before(41), { size: 0.022 }),
+]
+
+/** A wild week: twenty moves, some close together. */
+export const weekOfMoves: PriceMove[] = Array.from({ length: 20 }, (_, i) =>
+  move(60 - i, before(2 + i * 7.5 + (i % 3) * 2), {
+    direction: i % 3 === 1 ? 'up' : 'down',
+    size: 0.012 + (i % 5) / 400,
+  }),
+)

@@ -671,7 +671,7 @@ const CONTEXT = group('Market mood, releases, news and trend', {
   'sudden-move': {
     hint: 'A Bitcoin price change far larger than usual for that hour. It says nothing about what comes next.',
     more: 'At least 1.2% within 5 minutes or 2% within 15, and at least six times the usual. A second market must have moved the same way, at least half as far.',
-    used: ['news'],
+    used: ['news', 'chart'],
     related: ['usual-move'],
   },
   'usual-move': {

@@ -9,6 +9,7 @@ import { useChart, useLevels, useSpots } from '@/features/chart/overlays/hooks'
 import type { LevelLabel, SpotLabel } from '@/features/chart/overlays/labels/types'
 import { ReleaseLayer } from '@/features/context/chart/ReleaseLayer'
 import { NewsLayer } from '@/features/news/chart/NewsLayer'
+import { MovesLayer } from '@/features/news/moves/chart/MovesLayer'
 import { CME_LOOK, FVG_LOOK } from '@/features/gaps/chart/GapBandPrimitive'
 import { GapBandsLayer } from '@/features/gaps/chart/GapBandsLayer'
 import { cmeBands, fvgBands } from '@/features/gaps/chart/model'
@@ -21,6 +22,7 @@ import { createLiveTailStore } from '@/features/prices/liveTail'
 import { ScenarioLayer } from '@/features/scenarios/chart/ScenarioLayer'
 import { position, seedAccount } from '@/test/accountFixtures'
 import { mark, newsMarks, seedNewsMarks } from '@/test/newsFixtures'
+import { move, seedChartMoves } from '@/test/moveFixtures'
 import { fixtureBars } from '@/test/candles'
 import { queryKeys } from '@/lib/queryKeys'
 import { quietReleases, RELEASES_AS_OF } from '@/test/releaseFixtures'
@@ -531,6 +533,7 @@ type Layer =
   | 'trend'
   | 'releases'
   | 'news'
+  | 'moves'
   | 'labels'
   | 'all'
 
@@ -609,6 +612,7 @@ function FiftyThousand({ overlays = true }: { overlays?: boolean }) {
             {has('plan') && <PlanOverlay plan={plan} series="spot" revealKey={null} />}
             {has('releases') && <ReleaseLayer />}
             {has('news') && <NewsLayer />}
+            {has('moves') && <MovesLayer instrument={instruments[0]!.key} />}
           </>
         }
       />
@@ -661,6 +665,17 @@ function seedNews(client: QueryClient) {
   )
 }
 
+/** As many moves as one request gives, six hours apart, back from the last bar. */
+function seedMoves(client: QueryClient) {
+  const end = all().at(-1)!.time
+  seedChartMoves(
+    client,
+    Array.from({ length: 100 }, (_, i) =>
+      move(100 - i, new Date((end - i * 6 * 3600) * 1000).toISOString()),
+    ),
+  )
+}
+
 const meta = preview.meta({
   title: 'Chart/Performance',
   component: ChartView,
@@ -688,6 +703,7 @@ export const FiftyThousandBars = meta.story({
         seedPosition(c)
         seedReleases(c)
         seedNews(c)
+        seedMoves(c)
       }}
     >
       <FiftyThousand />
