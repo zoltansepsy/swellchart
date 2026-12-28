@@ -178,7 +178,7 @@ describe('News screen', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     const next = '2026-12-18T16:20:00Z~2'
-    const calls = fakeApi({
+    const all = fakeApi({
       [FIRST]: [200, newsPage({ next })],
       [`${FIRST}&${new URLSearchParams({ before: next })}`]: [
         200,
@@ -186,25 +186,27 @@ describe('News screen', () => {
       ],
     })
     const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+    // The tab's count asks too.
+    const calls = () => all.filter((c) => c.path.startsWith('/news'))
     show()
     await screen.findByRole('button', { name: 'Load older' })
     await pass(60_000)
-    expect(calls).toHaveLength(2)
+    expect(calls()).toHaveLength(2)
 
     act(() => focusManager.setFocused(false))
     await pass(300_000)
-    expect(calls).toHaveLength(2)
+    expect(calls()).toHaveLength(2)
     act(() => focusManager.setFocused(true))
     await pass(1_000)
-    expect(calls).toHaveLength(3)
+    expect(calls()).toHaveLength(3)
 
     await user.click(screen.getByRole('button', { name: 'Load older' }))
     await screen.findByText('Invented headline 1')
-    expect(calls).toHaveLength(4)
+    expect(calls()).toHaveLength(4)
     await pass(90_000)
-    expect(calls).toHaveLength(4)
+    expect(calls()).toHaveLength(4)
     await pass(35_000)
-    expect(calls).toHaveLength(6)
+    expect(calls()).toHaveLength(6)
   })
 
   it('marks an edit found late on an entry that was not live as seen, not made, then', () => {
@@ -234,10 +236,12 @@ describe('News screen', () => {
 
   it('keeps the focus while older entries load, then gives it to the first of them', async () => {
     let answer: (response: [number, unknown]) => void = () => {}
-    const calls = fakeApi({
+    const all = fakeApi({
       [FIRST]: [200, newsPage({ next: NEXT })],
       [OLDER]: () => new Promise<[number, unknown]>((resolve) => (answer = resolve)),
     })
+    // The tab's count asks too.
+    const calls = () => all.filter((c) => c.path.startsWith('/news'))
     show()
     const button = await screen.findByRole('button', { name: 'Load older' })
     button.focus()
@@ -245,7 +249,7 @@ describe('News screen', () => {
     expect(button).toHaveAttribute('aria-disabled', 'true')
     expect(button).toHaveFocus()
     await userEvent.keyboard('{Enter}')
-    expect(calls).toHaveLength(2)
+    expect(calls()).toHaveLength(2)
     await act(async () => answer([200, newsPage({ headlines: [headline(1)] })]))
     await waitFor(() => expect(screen.getByText('Invented headline 1').closest('li')).toHaveFocus())
     expect(screen.getByText('1 older headline loaded.')).toHaveAttribute('role', 'status')

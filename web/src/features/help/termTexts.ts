@@ -648,6 +648,28 @@ const CONTEXT = group('Market mood, releases, news and trend', {
     used: ['news'],
     related: ['post'],
   },
+  'sudden-move': {
+    hint: 'A Bitcoin price change far larger than usual for that hour. It says nothing about what comes next.',
+    more: 'At least 1.2% within 5 minutes or 2% within 15, and at least six times the usual, on two markets.',
+    used: ['news'],
+    related: ['usual-move'],
+  },
+  'usual-move': {
+    hint: 'The middle size of a move over this many minutes, around this hour, in the last four weeks.',
+    more: 'Weekdays and weekends are counted apart.',
+    used: ['news'],
+    related: ['sudden-move'],
+  },
+  'price-after': {
+    hint: 'The price when the app found the move. It may have gone on since.',
+    used: ['news'],
+    related: ['sudden-move'],
+  },
+  'move-span': {
+    hint: 'When the move began and where it stood when the app found it, in your local time.',
+    used: ['news'],
+    related: ['sudden-move'],
+  },
   'trend-filter': {
     hint: 'Says whether Bitcoin is above its closes of earlier weeks and months. It is meant to limit losses, not to find trades.',
     more: 'Once a day it compares the last close with four earlier ones. When most are lower, the trend is up. It does not change your counts or plans.',

@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query'
 
 import { NewsPanel } from '@/features/news/NewsPanel'
 import { NewsScreen } from '@/features/news/NewsScreen'
+import type { PriceMoves } from '@/lib/moves'
 import type { NewsFilter } from '@/lib/news'
 import { resetStores } from '@/test/fixtures'
 import {
@@ -15,6 +16,7 @@ import {
   seedPanelNews,
   troubledSources,
 } from '@/test/newsFixtures'
+import { move, movesPage, sampleMoves, seedMoves } from '@/test/moveFixtures'
 import { Providers } from '@/test/Providers'
 import preview from '../../../.storybook/preview'
 
@@ -22,14 +24,16 @@ const etfFromFed: NewsFilter = { topic: 'etf', source: 'fed' }
 
 function Screen({
   seed,
+  path = '/news',
   ...props
 }: {
   seed: (client: QueryClient) => void
   initialFilter?: NewsFilter
   openId?: number
+  path?: string
 }) {
   return (
-    <Providers path="/news" seed={seed}>
+    <Providers path={path} seed={seed}>
       <div className="h-dvh">
         <NewsScreen {...props} />
       </div>
@@ -140,6 +144,55 @@ export const PostsOnlyEmpty = meta.story({
       }
     />
   ),
+})
+
+function Moves({ page, path = '/news?tab=moves' }: { page: PriceMoves; path?: string }) {
+  return (
+    <Screen
+      path={path}
+      seed={(c) => {
+        seedMoves(c, page)
+        seedNews(c)
+      }}
+    />
+  )
+}
+
+export const MovesList = meta.story({ render: () => <Moves page={movesPage()} /> })
+
+export const MoveOpened = meta.story({
+  render: () => <Moves path="/news?move=7" page={movesPage()} />,
+})
+
+export const MoveWithoutHeadline = meta.story({
+  render: () => <Moves path="/news?move=6" page={movesPage()} />,
+})
+
+export const MovesManyInADay = meta.story({
+  render: () => (
+    <Moves
+      page={movesPage(
+        Array.from({ length: 20 }, (_, i) =>
+          move(
+            40 - i,
+            new Date(Date.parse('2026-12-21T14:40:00Z') - i * 41 * 60_000).toISOString(),
+            {
+              direction: i % 3 ? 'down' : 'up',
+            },
+          ),
+        ),
+        true,
+      )}
+    />
+  ),
+})
+
+export const MovesNoneToday = meta.story({
+  render: () => <Moves page={movesPage(sampleMoves.slice(3))} />,
+})
+
+export const MoveGone = meta.story({
+  render: () => <Moves path="/news?move=x" page={movesPage()} />,
 })
 
 export const Panel = meta.story({
