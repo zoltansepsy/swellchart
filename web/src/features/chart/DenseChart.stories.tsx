@@ -17,6 +17,7 @@ import { events, instruments, resetStores } from '@/test/fixtures'
 import { chartGapFixtures, fixturePivots, gapPage, seedGapQueries } from '@/test/gapFixtures'
 import { markedMarketContext } from '@/test/marketContextFixtures'
 import { mtfSummary, seedCandles } from '@/test/mtfFixtures'
+import { chartMoves, seedChartMoves } from '@/test/moveFixtures'
 import { mark, newsMarks, seedNews, seedNewsMarks, seedPanelNews } from '@/test/newsFixtures'
 import { allPlans, planFromBars, seedPlanQueries } from '@/test/planFixtures'
 import { Providers } from '@/test/Providers'
@@ -220,6 +221,7 @@ function seed(variant: Variant) {
     seedTrendHistory(c)
     seedNews(c)
     seedPanelNews(c)
+    seedChartMoves(c, chartMoves)
     const end = bars.at(-1)!.time
     const marks = newsMarks({
       marks: Array.from({ length: 40 }, (_, i) =>
@@ -290,6 +292,8 @@ export const Everything = meta.story(dense())
 export const PlanSelected = meta.story(dense({ select: 'plan' }))
 export const PlanDetails = meta.story(dense({ select: 'inspector' }))
 export const Hedge = meta.story(dense({ select: 'plan', hedge: true }))
+/** Sudden moves beside a long and a short position and five counts, on 1h. */
+export const HedgeHourly = meta.story(dense({ tf: '1h', hedge: true }))
 export const Corrections = meta.story(dense({ corrections: true }))
 export const FarLevels = meta.story(dense({ far: true }))
 export const SameEnds = meta.story(dense({ ends: true }))
