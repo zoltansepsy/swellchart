@@ -3,6 +3,19 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-28 · Sudden moves on the chart (#140)
+
+- **A mark is a label like any other**, so it cannot lie on a candle or on a level's name. Where the chart is full
+  it is counted with "+n more labels" instead.
+- **No candle, no mark:** a move whose candle is not loaded, or whose time falls when a futures market was closed,
+  is not moved to a neighbouring candle.
+- **Marks are neutral in colour** and carry only direction, size and length: nothing that reads as a cause or a
+  forecast.
+- **A replay shows none**, so nothing of the future can appear in it.
+- **A span with more than 100 moves** marks the newest 100 and says so to a screen reader. At today's thresholds
+  that is months of wild weeks.
+- **"Show on chart" goes to the move** the way a selected gap does, loading older candles on the way.
+
 ## 2026-12-28 · Desktop and tablet chart: rows instead of the floating legend (#132)
 
 - **One source for the phone and the wider screens** (`useChartFacts`): the same price state, warnings in the same
