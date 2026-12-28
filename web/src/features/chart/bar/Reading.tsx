@@ -354,6 +354,7 @@ function NarrowPointer({ f, side }: { f: Figures; side: 'top' | 'bottom' }) {
   const plot = controller.chart.chartElement().clientWidth - axis - controller.labels.room - 8
   const pane = controller.chart.paneSize(0).height
   const wide = plot >= TWO_LINES
+  const distance = wide && at !== null
 
   useEffect(() => {
     const el = box.current
@@ -363,7 +364,7 @@ function NarrowPointer({ f, side }: { f: Figures; side: 'top' | 'bottom' }) {
     const y = side === 'top' ? offsetTop : offsetTop - h
     controller.labels.setReserved('pointer', [{ x, y, w, h }])
     return () => controller.labels.setReserved('pointer', [])
-  }, [controller, side, wide])
+  }, [controller, side, wide, distance])
 
   return (
     <div
