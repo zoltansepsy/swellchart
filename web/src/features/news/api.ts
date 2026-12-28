@@ -3,8 +3,8 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { fetchNews, fetchNewsMarks, type MarksTimeframe, type NewsFilter } from '@/lib/news'
 import { queryKeys } from '@/lib/queryKeys'
 
-export const newsKey = ({ topic, source }: NewsFilter, limit: number) =>
-  [...queryKeys.news, topic, source, limit] as const
+export const newsKey = ({ topic, source, posts = 'all' }: NewsFilter, limit: number) =>
+  [...queryKeys.news, topic, source, posts, limit] as const
 
 /** Stored headlines, newest first. No live event announces news: asked again every minute. */
 export function useNews(filter: NewsFilter, limit: number) {

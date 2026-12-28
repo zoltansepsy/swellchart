@@ -13,10 +13,26 @@ Newest first. Each entry says what was decided, why, and what would change it.
   line, the only level the rows above do not already name.
 - **The likelihood bars are gone from the chips:** the chip says “Count 1 35%” and the row says it is a ranking.
 - **The context chip and the conflict button became warnings** with the same words as on the phone; a press shows
-  what they said, with “Show the context card” on a tablet and “Open 4 charts” on a desktop.
+  what they said, with “Show Market mood” on a tablet and “Open 4 charts” on a desktop.
 - **Candle length left the left rail and the tablet's header on the chart screen** and stands in the market row.
   Layers stay in the rail until the Layers menu comes.
 - **“2 × 2” is now “4 charts”,** the term's name.
+- **Distances say which side:** “75% above the price” (the phone's narrow cells: “75% above”), and the pointer line
+  “above the invalid level”. The words “far below” and “far above” are gone.
+- **A grid chart's head keeps its height** whatever is under the pointer: the longest the lines can be lies unseen
+  under them.
+- **A replay has no “Whole count”:** the replayed chart cannot show it, and a stored press would move the live chart.
+
+## 2026-12-28 · Tree News in the news list (#140)
+
+- **Posts in a row fold into one line** (the owner's choice over showing every post): official bodies and the feeds
+  stay in sight on a busy day. Two posts are not worth a line of their own. Official accounts and hacks or outages
+  are never folded.
+- **"At least"** stands before the number when the loaded list ends inside a run: the server only says that the next
+  item is a post.
+- **A row that is being read is not folded away** when a newer post arrives: the line that would take it opens.
+- **The title is text, the link stands beside it** ("Open", "Open on X"), with a touch area of 40 px on a phone.
+- **Tree News is "Fast news"** where the app speaks of the source, and "Fast news (Tree News)" in the source filter.
 
 ## 2026-12-28 · A help panel (#132)
 

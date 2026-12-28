@@ -9,7 +9,7 @@ from html import escape
 from zoneinfo import ZoneInfo
 
 from swellchart.alerts.messages import Text, stamp
-from swellchart.domain import NewsSource, NewsTopic
+from swellchart.domain import NewsTopic
 from swellchart.news.clean import MAX_TITLE, cut
 from swellchart.news.model import Marked
 from swellchart.news.sources import POST_HOSTS, link_host, name_of
@@ -70,7 +70,6 @@ def alert(m: Marked, now: datetime, tz: ZoneInfo, *, last: bool) -> Text:
         escape(_title(m, MAX_TITLE)),
         escape(f"{received} Context, not a signal."),
     ]
-    # The news list does not show Tree News.
-    if last and m.version.source is not NewsSource.TREE:
+    if last:
         lines.append(escape(LIMIT_REACHED))
     return Text(f"{topic}: {_title(m, SHORT_TITLE)}", "\n".join(lines))

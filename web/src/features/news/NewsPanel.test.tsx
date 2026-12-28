@@ -17,14 +17,16 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('News drawer tab', () => {
   it('shows the newest thirty, leads to the screen and loads no older ones', async () => {
-    const calls = fakeApi({ 'GET /news?limit=30': [200, newsPage({ next: 'more' })] })
+    const calls = fakeApi({
+      'GET /news?all_sources=true&limit=30': [200, newsPage({ next: 'more' })],
+    })
     render(
       <Providers>
         <NewsPanel />
       </Providers>,
     )
     expect(await screen.findByText(newsHeadlines.live.title, { exact: false })).toBeInTheDocument()
-    expect(calls.map((c) => c.path)).toEqual(['/news?limit=30'])
+    expect(calls.map((c) => c.path)).toEqual(['/news?all_sources=true&limit=30'])
     expect(screen.getByText('Context, not a signal.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Open the News screen' })).toHaveAttribute(
       'href',
@@ -35,8 +37,8 @@ describe('News drawer tab', () => {
 
   it('filters what it asks for, and offers all again when nothing matches', async () => {
     fakeApi({
-      'GET /news?limit=30': [200, newsPage()],
-      'GET /news?topic=etf&limit=30': [200, newsPage({ headlines: [] })],
+      'GET /news?all_sources=true&limit=30': [200, newsPage()],
+      'GET /news?topic=etf&all_sources=true&limit=30': [200, newsPage({ headlines: [] })],
       'GET /news?source=sec&limit=30': [200, newsPage({ headlines: [newsHeadlines.older] })],
     })
     render(

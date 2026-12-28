@@ -1,6 +1,15 @@
 /** The words of the news list. News is context, never a signal: nothing here rates a headline. */
 import { formatClock } from '@/lib/format'
-import type { Headline, NewsSource, NewsSourceError, NewsSourceState, NewsTopic } from '@/lib/news'
+import type {
+  Headline,
+  NewsFilter,
+  NewsPage,
+  NewsPosts,
+  NewsSource,
+  NewsSourceError,
+  NewsSourceState,
+  NewsTopic,
+} from '@/lib/news'
 
 export const TOPIC_LABELS: Record<NewsTopic, string> = {
   hack_outage: 'Hacks and outages',
@@ -19,6 +28,17 @@ export const SOURCE_NAMES: Record<NewsSource, string> = {
   sec: 'SEC',
   cftc: 'CFTC',
   coinbase_status: 'Coinbase status',
+}
+
+export const FILTER_SOURCES: Record<NewsSource | 'tree', string> = {
+  ...SOURCE_NAMES,
+  tree: 'Fast news (Tree News)',
+}
+
+export const POSTS_LABELS: Record<NewsPosts, string> = {
+  all: 'All',
+  without: 'Without posts',
+  only: 'Posts only',
 }
 
 const REASONS: Record<NewsSourceError, string> = {
@@ -97,4 +117,85 @@ export function dayHeading(iso: string, now: Date): string {
   })
     .format(date)
     .replace(',', '')
+}
+
+/** Who says it: a post's account, or what kind of thing the fast source passed on. */
+export function saidBy(h: Headline): string {
+  // The feeds are named as they are; so is what the fast source calls "…, via Tree News".
+  if (h.source !== 'tree' || h.name.endsWith(', via Tree News')) return h.name
+  const site = h.name === 'Tree News' ? null : h.name
+  switch (h.kind) {
+    case 'post':
+      return h.handle ? `Post by @${h.handle}` : 'Post'
+    case 'notice':
+      return site ? `Notice from ${site}` : 'Notice'
+    case 'article':
+      return site ? `Article on ${site}` : 'Article'
+    case 'government':
+      return site ? `Government page · ${site}` : 'Government page'
+    default:
+      return h.name
+  }
+}
+
+/** The words of the link to the source. */
+export function openWords(href: string): string {
+  const host = new URL(href).hostname.replace(/^www\./, '')
+  if (host === 'x.com') return 'Open on X'
+  return host === 'truthsocial.com' ? 'Open on Truth Social' : 'Open'
+}
+
+/** The fast source in words; null when there is nothing to say. */
+export function fastNewsNote(
+  fast: NewsPage['fast_news'],
+  now: Date,
+): { text: string; broken: boolean } | null {
+  if (!fast) return null
+  const since = fast.since ? ` since ${formatClock(fast.since, now)}` : ''
+  const broken = (words: string) => ({
+    text: `${words} Headlines may be missing.`,
+    broken: true,
+  })
+  switch (fast.state) {
+    case 'connected':
+      return { text: 'connected. Posts arrive within seconds.', broken: false }
+    case 'lost':
+      return broken(`connection lost${since}.`)
+    case 'silent':
+      return broken(`connected, but nothing has arrived${since}.`)
+    case 'not_allowed':
+      return broken('not allowed: the source refuses the app.')
+    // Not in use, or never connected: nothing to say in the list.
+    default:
+      return null
+  }
+}
+
+/** Why a list of the fast source alone can have nothing to do with a quiet day. */
+export function noFastNews(fast: NewsPage['fast_news']): string | null {
+  if (fast?.state === 'not_in_use')
+    return 'Fast news is not in use, so its headlines are not collected.'
+  return fast?.state === 'never_connected' ? 'Fast news has not been connected yet.' : null
+}
+
+/** The filters that are on, in words. */
+export function filtersOn({ topic, source, posts = 'all' }: NewsFilter): string[] {
+  return [
+    topic && TOPIC_LABELS[topic],
+    source && FILTER_SOURCES[source],
+    posts !== 'all' && POSTS_LABELS[posts],
+  ].filter((w): w is string => Boolean(w))
+}
+
+const LONG = 200
+const START = 160
+
+/** The start of a long text, to the last whole word; null for one that needs no cutting. */
+export function shortened(text: string): string | null {
+  if (text.length <= LONG) return null
+  const start = text.slice(0, START)
+  const space = start.lastIndexOf(' ')
+  // By characters where there is no space near the end: an address, a row of one letter.
+  const words = space > START / 2 ? start.slice(0, space) : start.replace(/[\ud800-\udbff]$/, '')
+  return `${words}…`
 }
