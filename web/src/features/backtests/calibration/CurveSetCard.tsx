@@ -8,6 +8,7 @@ import {
   testSentence,
   timeframesText,
 } from '@/features/backtests/calibration/texts'
+import { countText } from '@/lib/backtests'
 import type { CalibrationBasis, Curve, CurveSet, Excluded } from '@/lib/calibration'
 
 export function RescoredBadge() {
@@ -18,12 +19,12 @@ export function RescoredBadge() {
   )
 }
 
-/** "Counts · used for 1d and 1w · n 412" */
+/** "Counts, used for 1 day and 1 week: 412 cases" */
 export function CurveLine({ curve }: { curve: Curve }) {
   return (
     <p className="text-sm font-medium">
-      {BASIS_NAMES[curve.basis]} · used for {timeframesText(curve.covers)} ·{' '}
-      <span className="price">n {curve.n.toLocaleString('en-US')}</span>
+      {BASIS_NAMES[curve.basis]}, used for {timeframesText(curve.covers)}:{' '}
+      <span className="price">{countText(curve.n, 'case')}</span>
     </p>
   )
 }
@@ -58,8 +59,8 @@ function CurveBlockView({
         blocks={curve.blocks}
         xLabel={
           curve.basis === 'counts'
-            ? 'Relative likelihood when first shown'
-            : 'Relative likelihood when made'
+            ? 'Share of the ranking when first shown'
+            : 'Share of the ranking when made'
         }
       />
       {test && <p className="text-sm">{testSentence(test, curve)}</p>}

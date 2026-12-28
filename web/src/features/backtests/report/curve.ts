@@ -1,4 +1,4 @@
-/** The running total of R over the closed trades. Pure. */
+/** The running total, in times the risk, over the closed trades. Pure. */
 import { countText, dayText, rText, type CurveTrades } from '@/lib/backtests'
 import type { Timeframe } from '@/lib/contract'
 import type { SetupType } from '@/lib/plans'
@@ -147,9 +147,9 @@ export function curveSentence(points: readonly CurvePoint[], end?: number): stri
   const s = summary(points)
   const drop =
     s.drop > 0 && s.dropTo !== null
-      ? `worst drop ${s.drop.toFixed(2)}R ${s.dropFrom === null ? `up to ${dayText(s.dropTo)}` : `from ${dayText(s.dropFrom)} to ${dayText(s.dropTo)}`}`
+      ? `worst drop ${s.drop.toFixed(2)} ${s.dropFrom === null ? `up to ${dayText(s.dropTo)}` : `from ${dayText(s.dropFrom)} to ${dayText(s.dropTo)}`}`
       : 'no drop'
   const late = end === undefined ? 0 : points.filter((p) => p.t >= end).length
   const after = late ? ` ${countText(late, 'trade')} closed after the run’s range ended.` : ''
-  return `Running total of R over ${countText(s.n, 'closed trade')}: ends at ${rText(s.total)}, ${drop}.${after}`
+  return `Running total in times the risk over ${countText(s.n, 'closed trade')}: ends at ${rText(s.total)}, ${drop}.${after}`
 }

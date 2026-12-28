@@ -20,7 +20,7 @@ export function YearList({ chunks, ended }: { chunks: Chunk[]; ended?: boolean }
       {chunks.map((c) => (
         <li key={c.year} className="flex flex-col gap-1 rounded-lg border bg-card p-3 text-sm">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="price w-10 font-medium">{c.year}</span>
+            <span className="price w-20 font-medium">Year {c.year}</span>
             <span className="w-20 text-muted-foreground">
               {ended && c.status === 'pending' ? 'Not run' : STATUS_WORD[c.status]}
             </span>
@@ -67,15 +67,17 @@ export function RunProgress({ run }: { run: Backtest }) {
       {running ? (
         <>
           <ProgressBar value={run.progress} label={`Backtest ${run.id} progress`} />
-          <p className="text-sm text-muted-foreground">
-            {[
-              total > 0 && `${done} of ${countText(total, 'year')} finished`,
-              run.started_at && `started ${momentText(run.started_at)}`,
-              since !== null && `running for ${durationText(since)}`,
-              run.estimated_seconds !== null && `estimated ${durationText(run.estimated_seconds)}`,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
+          <p className="flex flex-wrap gap-x-4 text-sm text-muted-foreground">
+            {total > 0 && (
+              <span>
+                {done} of {countText(total, 'year')} finished
+              </span>
+            )}
+            {run.started_at && <span>Started {momentText(run.started_at)}</span>}
+            {since !== null && <span>Running for {durationText(since)}</span>}
+            {run.estimated_seconds !== null && (
+              <span>Estimated {durationText(run.estimated_seconds)}</span>
+            )}
           </p>
           {late && (
             <p className="text-sm text-muted-foreground">

@@ -67,8 +67,8 @@ describe('road map words', () => {
   })
 
   it('says the state of a map', () => {
-    expect(stateText(roadMaps.waiting)).toBe('Stage 1 of 4 · waiting')
-    expect(stateText(roadMaps.reached)).toBe('Stage 1 of 4 · reached')
+    expect(stateText(roadMaps.waiting)).toBe('Stage 1 of 4 · waiting for price')
+    expect(stateText(roadMaps.reached)).toBe('Stage 1 of 4 · zone reached, not done yet')
     expect(stateText(roadMaps.cancelled)).toBe('Cancelled')
     expect(stateText(roadMaps.done)).toBe('All stages done')
   })

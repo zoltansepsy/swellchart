@@ -78,7 +78,7 @@ export function InForce() {
               <Current current={current} />
             ) : (
               <>
-                <p className="text-sm">None. Members see only the relative likelihood.</p>
+                <p className="text-sm">None. Members see only the share of the ranking.</p>
                 <p className="text-sm text-muted-foreground">
                   To add measured figures, run a backtest that covers years before and after 2025,
                   fit a calibration on it, and apply it.

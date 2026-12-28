@@ -1,5 +1,5 @@
 /** The words of calibration (spec: Users and access; the verdicts of calibration/report.py). Pure. */
-import { countText, localDayText, listText, rangeText } from '@/lib/backtests'
+import { countText, localDayText, rangeText } from '@/lib/backtests'
 import type {
   CalibrationBasis,
   CalibrationChange,
@@ -14,21 +14,22 @@ import type {
 import type { Timeframe } from '@/lib/contract'
 import { inOrder } from '@/features/backtests/startForm'
 import { exclusionText } from '@/features/backtests/report/exclusions'
+import { candleList, candleName } from '@/features/backtests/words'
 import { guidelineLabel } from '@/features/scenarios/breakdown'
 
 export const BASIS_NAMES: Record<CalibrationBasis, string> = { counts: 'Counts', plans: 'Plans' }
 export const NOUN: Record<CalibrationBasis, string> = { counts: 'count', plans: 'plan' }
 
-export const timeframesText = (tfs: readonly Timeframe[]) => listText(inOrder(tfs))
+export const timeframesText = (tfs: readonly Timeframe[]) => candleList(tfs)
 
 export const fittedOnText = (on: FittedOn) =>
-  `Fitted on backtest #${on.run_id}, ${rangeText(on.start, on.end)}, ${inOrder(on.timeframes).join(', ')}`
+  `Fitted on backtest #${on.run_id}, ${rangeText(on.start, on.end)}, ${inOrder(on.timeframes).map(candleName).join(', ')}`
 
 const signed = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(3)}`
 
-/** "n 412, 14 months" */
+/** "412 cases, 14 months" */
 const basisOf = (n: number, months?: number) =>
-  `n ${n.toLocaleString('en-US')}${months === undefined ? '' : `, ${countText(months, 'month')}`}`
+  `${countText(n, 'case')}${months === undefined ? '' : `, ${countText(months, 'month')}`}`
 
 export function testSentence(test: CurveTest, curve: Curve | undefined): string {
   const tested = basisOf(test.n, test.months)
@@ -54,7 +55,7 @@ export function brierText(
   high: number | null,
 ): string | null {
   if (brier === null) return null
-  let text = `Brier score ${brier.toFixed(3)}`
+  let text = `Error (Brier score) ${brier.toFixed(3)}`
   if (against !== null) text += ` against ${against.toFixed(3)}`
   if (difference !== null) {
     text += `; difference ${signed(difference)}`
@@ -183,5 +184,5 @@ export function afterUndo(history: readonly CalibrationChange[]): string {
   if (back) return `The calibration applied on ${localDayText(back.applied_at)} comes back.`
   return history[1]?.curves
     ? 'An earlier calibration comes back.'
-    : 'No calibration will be in force. Members see only the relative likelihood.'
+    : 'No calibration will be in force. Members see only the share of the ranking.'
 }

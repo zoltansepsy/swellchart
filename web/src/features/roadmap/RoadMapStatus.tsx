@@ -2,6 +2,7 @@ import { Check, Circle, CircleDot, Loader2 } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 
+import { Hint } from '@/components/Hint'
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -27,6 +28,7 @@ import {
   windowText,
   zoneDistance,
 } from '@/features/roadmap/text'
+import type { TermKey } from '@/features/help/terms'
 import { errorMessage } from '@/features/settings/messages'
 import { useNow } from '@/hooks/useNow'
 import { formatClock } from '@/lib/format'
@@ -67,10 +69,26 @@ function cancelLines(map: RoadMap): string[] {
   return lines.length > 0 ? lines : [`Nothing yet: set a level for stage ${number}`]
 }
 
-function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+function Fact({
+  label,
+  term,
+  children,
+}: {
+  label: string
+  term?: TermKey
+  children: React.ReactNode
+}) {
   return (
     <div>
-      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dt className="relative text-xs text-muted-foreground">
+        {term ? (
+          <Hint term={term} name={label} flow>
+            {label}
+          </Hint>
+        ) : (
+          label
+        )}
+      </dt>
       <dd className="price text-sm">{children}</dd>
     </div>
   )
@@ -85,18 +103,20 @@ function Active({ map }: { map: RoadMap }) {
   return (
     <section aria-label="Active stage" className="flex flex-col gap-2">
       <p className="price font-medium">
-        Stage {stage.number} of {map.stages.length} · {headingText(stage)}
+        Stage {stage.number} of {map.stages.length}: {headingText(stage)} <Hint term="stage" bare />
       </p>
-      <p className="text-sm text-muted-foreground">
-        {[window, late, distance === null ? null : distanceText(distance)]
-          .filter(Boolean)
-          .join(' · ')}
+      <p className="flex flex-wrap gap-x-4 text-sm text-muted-foreground">
+        {window && <span>Planned: {window}</span>}
+        {late && <span>Timing: {late}</span>}
+        {distance !== null && (
+          <span>{distance === 0 ? distanceText(0) : `Zone: ${distanceText(distance)}`}</span>
+        )}
       </p>
       {stage.note && <p className="text-sm">{stage.note}</p>}
       <dl className="flex flex-col gap-2">
         <Fact label="What confirms it">{confirmText(map, stage)}</Fact>
         <Fact label="When it is done">{doneText(map, stage)}</Fact>
-        <Fact label="What cancels the road map">
+        <Fact label="What cancels the road map" term="road-map-cancel">
           {cancelLines(map).map((line) => (
             <span key={line} className="block">
               {line}
@@ -115,19 +135,22 @@ function Stages({ map }: { map: RoadMap }) {
         const done = stage.done_at !== null
         const active = map.active?.number === stage.number
         const state = done
-          ? `done${stage.done_by === 'manual' ? ' by hand' : ''}`
-          : active
-            ? 'active'
-            : 'ahead'
+          ? `Done${stage.done_by === 'manual' ? ' by hand' : ''}.`
+          : map.status === 'cancelled'
+            ? 'Not done.'
+            : active
+              ? 'Running now.'
+              : 'Still to come.'
         const Icon = done ? Check : active ? CircleDot : Circle
         const window = windowText(stage.window_from, stage.window_to)
         return (
           <li key={stage.number} className="flex items-start gap-2 text-sm">
             <Icon aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
             <span className="price">
-              {stage.number} {arrow(stage.direction)} {headingText(stage)}
-              <span className="text-muted-foreground">
-                {[window, state].filter(Boolean).map((part) => ` · ${part}`)}
+              Stage {stage.number}: {arrow(stage.direction)} {headingText(stage)}
+              <span className="block text-muted-foreground">
+                {window && `Planned: ${window}. `}
+                {state}
               </span>
             </span>
           </li>

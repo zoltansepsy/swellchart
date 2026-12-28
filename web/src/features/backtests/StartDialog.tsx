@@ -14,8 +14,9 @@ import {
 import { Button } from '@/components/ui/button'
 import { useStartBacktest, type StartOutcome } from '@/features/backtests/api'
 import { toBody, type StartValues } from '@/features/backtests/startForm'
+import { candleList } from '@/features/backtests/words'
 import { formatUsd } from '@/features/plans/format'
-import { cpuHoursText, durationText, listText, rangeText } from '@/lib/backtests'
+import { cpuHoursText, durationText, rangeText } from '@/lib/backtests'
 
 export interface StartSummary {
   values: StartValues
@@ -80,9 +81,9 @@ export function StartDialog({
               {summary && (
                 <>
                   <p>
-                    {rangeText(summary.start, summary.end)} on {listText(summary.values.timeframes)}
-                    , sized for an equity of {formatUsd(Number(summary.values.equity))} with your
-                    current risk settings.
+                    {rangeText(summary.start, summary.end)} on candles of{' '}
+                    {candleList(summary.values.timeframes)}, sized for an equity of{' '}
+                    {formatUsd(Number(summary.values.equity))} with your current risk settings.
                   </p>
                   <p>
                     It takes about {durationText(summary.seconds)} once it starts and uses about{' '}
@@ -90,8 +91,9 @@ export function StartDialog({
                   </p>
                   {summary.secondsWithout15m !== null && (
                     <p>
-                      Without 15m it would take about {durationText(summary.secondsWithout15m)}{' '}
-                      instead of {durationText(summary.seconds)}.
+                      Without 15m candles it would take about{' '}
+                      {durationText(summary.secondsWithout15m)} instead of{' '}
+                      {durationText(summary.seconds)}.
                     </p>
                   )}
                   <p>

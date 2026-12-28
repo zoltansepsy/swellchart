@@ -1,5 +1,8 @@
 import { ErrorState } from '@/components/ErrorState'
+import { Fold } from '@/components/Fold'
+import { Hint } from '@/components/Hint'
 import { ListSkeleton } from '@/components/Skeletons'
+import { CANDLE_LENGTHS, label } from '@/features/help/terms'
 import { instrumentName, isBitcoin, useInstruments } from '@/features/instruments/instruments'
 import { useAgreement } from '@/features/roadmap/engineApi'
 import { timeframeText, verdictText } from '@/features/roadmap/engineText'
@@ -9,20 +12,19 @@ import { likelihoodText, patternName } from '@/features/scenarios/format'
 import { formatClock } from '@/lib/format'
 import type { ActiveStage, Agreement, EngineCount, RoadMap, TimeframeView } from '@/lib/roadMaps'
 
-function Count({ count, leading }: { count: EngineCount; leading?: boolean }) {
+function Count({ count }: { count: EngineCount }) {
   return (
     <li className="text-sm">
       <span className="price">
-        {leading ? 'Leading count, #' : '#'}
-        {count.rank} {patternName(count.pattern)} {count.direction} · {count.position} ·{' '}
-        {likelihoodText(count.relative_confidence)}
-        {count.calibrated && (
-          <>
-            {' · '}
-            <CalibratedShort figure={count.calibrated} />
-          </>
-        )}
+        {count.rank === 1 ? 'Main count (ranked 1)' : `Count ranked ${count.rank}`}:{' '}
+        {patternName(count.pattern)} {count.direction}, {count.position}. {label('ranking')}:{' '}
+        {likelihoodText(count.relative_confidence)}.
       </span>
+      {count.calibrated && (
+        <span className="block">
+          <CalibratedShort figure={count.calibrated} />
+        </span>
+      )}
       <span className="price block text-muted-foreground">{verdictText(count)}</span>
     </li>
   )
@@ -32,19 +34,15 @@ function Timeframe({ view }: { view: TimeframeView }) {
   return (
     <li className="flex flex-col gap-1">
       <p className="price text-sm">
-        <span className="font-medium">{view.timeframe}</span> · {timeframeText(view)}
+        <span className="font-medium">{CANDLE_LENGTHS[view.timeframe]} candles:</span>{' '}
+        {timeframeText(view)}
       </p>
-      {view.stale && view.as_of && (
-        <p className="text-sm text-muted-foreground">
-          Analysis from {formatClock(view.as_of)}: may be out of date.
-        </p>
-      )}
       {(view.agreeing.length > 0 || view.leading) && (
         <ul className="flex flex-col gap-1.5 border-l pl-3">
           {view.agreeing.map((count) => (
             <Count key={count.scenario_id} count={count} />
           ))}
-          {view.leading && <Count count={view.leading} leading />}
+          {view.leading && <Count count={view.leading} />}
         </ul>
       )}
     </li>
@@ -80,8 +78,8 @@ function Counts({ found }: { found: Agreement }) {
         ))}
       </ul>
       <p className="text-xs text-muted-foreground">
-        A percentage ranks the counts of one timeframe. It is not the chance that the road map comes
-        true, and not a trade signal.
+        A share of the ranking compares the counts of one candle length. It is not the chance that
+        the road map comes true, and not a trade signal. <Hint term="ranking" bare />
       </p>
     </>
   )
@@ -94,16 +92,34 @@ export function EngineView({ map, active }: { map: RoadMap; active: ActiveStage 
   // The worker can move the map on between the two requests: the list catches up.
   const found = query.data
   const behind = found !== undefined && found.stage?.number !== active.number
+  const old = (behind ? [] : (found?.timeframes ?? [])).filter((view) => view.stale && view.as_of)
   return (
-    <section aria-label="Engine" className="flex flex-col gap-2 border-t pt-3">
-      <h3 className="text-sm font-semibold">What the engine’s counts say</h3>
-      {found && !behind ? (
-        <Counts found={found} />
-      ) : query.isError && !behind ? (
-        <ErrorState compact error={query.error} onRetry={() => void query.refetch()} />
-      ) : (
-        <ListSkeleton rows={3} label="counts" />
-      )}
+    <section aria-label="Engine" className="flex flex-col gap-2">
+      <Fold
+        id="road-map-counts"
+        title="What the app’s counts say"
+        term="wave-count"
+        pro="open"
+        warning={
+          old.length > 0 &&
+          old.map((view) => (
+            <p key={view.timeframe} className="text-sm text-warning">
+              {CANDLE_LENGTHS[view.timeframe]} candles: analysis from {formatClock(view.as_of!)},
+              may be out of date.
+            </p>
+          ))
+        }
+      >
+        <div className="flex flex-col gap-2">
+          {found && !behind ? (
+            <Counts found={found} />
+          ) : query.isError && !behind ? (
+            <ErrorState compact error={query.error} onRetry={() => void query.refetch()} />
+          ) : (
+            <ListSkeleton rows={3} label="counts" />
+          )}
+        </div>
+      </Fold>
       <ZoneMeasure zone={{ instrument: map.instrument, low: stage.low, high: stage.high }} />
     </section>
   )

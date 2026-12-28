@@ -9,7 +9,7 @@ import { useElementWidth } from '@/features/gaps/stats/useElementWidth'
 import { countText, FEW, shareText } from '@/lib/backtests'
 import type { Bin, CurveBlock } from '@/lib/calibration'
 
-const MARGIN = { top: 16, right: 16, bottom: 40, left: 48 }
+const MARGIN = { top: 16, right: 16, bottom: 44, left: 60 }
 const percent = (v: number) => `${Math.round(v * 100)}%`
 const TICKS = [0, 0.25, 0.5, 0.75, 1]
 
@@ -56,6 +56,8 @@ export function ReliabilityChart({ title, bins, blocks, xLabel }: ReliabilityCha
   const gap = bins.slice(1).reduce((least, b, i) => {
     return Math.min(least, x(b.mean_confidence) - x(bins[i]!.mean_confidence))
   }, Infinity)
+  // Where the points stand too close, the numbers are only in the table below.
+  const numbered = bins.length === 1 || gap >= 22
   const desc = bins
     .map(
       (b) =>
@@ -71,54 +73,56 @@ export function ReliabilityChart({ title, bins, blocks, xLabel }: ReliabilityCha
             <title id={titleId}>{title}</title>
             <desc id={descId}>{desc}</desc>
             <Group left={MARGIN.left} top={MARGIN.top}>
-              <AxisLeft
-                scale={y}
-                tickValues={TICKS}
-                tickFormat={(v) => percent(Number(v))}
-                stroke="currentColor"
-                tickStroke="currentColor"
-                tickClassName="text-border"
-                axisClassName="text-border"
-                tickLabelProps={{
-                  className: 'fill-muted-foreground',
-                  fontSize: 10,
-                  textAnchor: 'end',
-                  dx: -4,
-                  dy: 3,
-                }}
-              />
-              <AxisBottom
-                top={inner.h}
-                scale={x}
-                tickValues={ticks}
-                tickFormat={(v) => percent(Number(v))}
-                stroke="currentColor"
-                tickStroke="currentColor"
-                tickClassName="text-border"
-                axisClassName="text-border"
-                tickLabelProps={{
-                  className: 'fill-muted-foreground',
-                  fontSize: 10,
-                  textAnchor: 'middle',
-                }}
-              />
-              <text
-                x={inner.w / 2}
-                y={inner.h + 32}
-                textAnchor="middle"
-                fontSize={10}
-                className="fill-muted-foreground"
-              >
-                {xLabel}
-              </text>
-              <text
-                transform={`translate(-38, ${inner.h / 2}) rotate(-90)`}
-                textAnchor="middle"
-                fontSize={10}
-                className="fill-muted-foreground"
-              >
-                Reached the first target
-              </text>
+              <g data-axis>
+                <AxisLeft
+                  scale={y}
+                  tickValues={TICKS}
+                  tickFormat={(v) => percent(Number(v))}
+                  stroke="currentColor"
+                  tickStroke="currentColor"
+                  tickClassName="text-border"
+                  axisClassName="text-border"
+                  tickLabelProps={{
+                    className: 'fill-muted-foreground',
+                    fontSize: 12,
+                    textAnchor: 'end',
+                    dx: -4,
+                    dy: 3,
+                  }}
+                />
+                <AxisBottom
+                  top={inner.h}
+                  scale={x}
+                  tickValues={ticks}
+                  tickFormat={(v) => percent(Number(v))}
+                  stroke="currentColor"
+                  tickStroke="currentColor"
+                  tickClassName="text-border"
+                  axisClassName="text-border"
+                  tickLabelProps={{
+                    className: 'fill-muted-foreground',
+                    fontSize: 12,
+                    textAnchor: 'middle',
+                  }}
+                />
+                <text
+                  x={inner.w / 2}
+                  y={inner.h + 38}
+                  textAnchor="middle"
+                  fontSize={12}
+                  className="fill-muted-foreground"
+                >
+                  {xLabel}
+                </text>
+                <text
+                  transform={`translate(-48, ${inner.h / 2}) rotate(-90)`}
+                  textAnchor="middle"
+                  fontSize={12}
+                  className="fill-muted-foreground"
+                >
+                  Reached target 1
+                </text>
+              </g>
               <line
                 x1={x(0)}
                 y1={y(0)}
@@ -151,16 +155,18 @@ export function ReliabilityChart({ title, bins, blocks, xLabel }: ReliabilityCha
                       r={r}
                       className={few ? 'fill-background' : 'fill-foreground'}
                     />
-                    {(bins.length === 1 || gap >= 22) && (
+                    {numbered && (
+                      // Named by the caption; the check for lone numbers reads only the mark.
                       <text
+                        data-axis
                         x={cx}
                         y={Math.max(0, y(b.ci_high) - 4)}
                         textAnchor="middle"
-                        fontSize={10}
+                        fontSize={12}
                         stroke="none"
                         className="fill-muted-foreground"
                       >
-                        {b.n}
+                        {b.n.toLocaleString('en-US')}
                       </text>
                     )}
                   </g>
@@ -171,8 +177,9 @@ export function ReliabilityChart({ title, bins, blocks, xLabel }: ReliabilityCha
         )}
       </div>
       <figcaption className="text-xs text-muted-foreground">
-        Points: what happened in each likelihood group, hollow below {FEW} cases, with a 95%
+        Points: what happened in each group of the ranking, hollow below {FEW} cases, with a 95%
         interval. {blocks ? 'Solid line: the curve. ' : ''}Dashed line: both equal.
+        {numbered && ' The number at a point is its number of cases.'}
       </figcaption>
       <details className="text-sm">
         <summary className="cursor-pointer rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
@@ -182,9 +189,9 @@ export function ReliabilityChart({ title, bins, blocks, xLabel }: ReliabilityCha
           <caption className="sr-only">{title}</caption>
           <thead>
             <tr className="border-b text-left">
-              <th scope="col">Likelihood</th>
+              <th scope="col">Share of the ranking</th>
               <th scope="col" className="text-right">
-                n
+                Cases
               </th>
               <th scope="col" className="text-right">
                 Reached
