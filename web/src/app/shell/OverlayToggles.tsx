@@ -1,3 +1,4 @@
+import { Hint } from '@/components/Hint'
 import { Button } from '@/components/ui/button'
 import { useAccountConnected } from '@/features/account/queries'
 import { isBitcoin } from '@/features/instruments/instruments'
@@ -6,7 +7,7 @@ import { useUi } from '@/stores/ui'
 
 /**
  * Show or hide the gaps, the FVGs (shortcuts G and F), the wave counts, with a connected Bybit
- * account the positions, the road map, the trend filter's strip, the release and the news marks; and
+ * account the positions, the road map, the trend filter's strip, the release, the news and the sudden move marks; and
  * switch the price scale to logarithmic.
  */
 export function OverlayToggles() {
@@ -26,6 +27,8 @@ export function OverlayToggles() {
   const toggleReleases = useUi((s) => s.toggleReleases)
   const showNews = useUi((s) => s.showNews)
   const toggleNews = useUi((s) => s.toggleNews)
+  const showMoves = useUi((s) => s.showMoves)
+  const toggleMoves = useUi((s) => s.toggleMoves)
   const logScale = useUi((s) => s.logScale)
   const toggleLogScale = useUi((s) => s.toggleLogScale)
   const connected = useAccountConnected()
@@ -33,7 +36,7 @@ export function OverlayToggles() {
   const instrument = useUi((s) => s.instrument)
   // What another coin's market does not have is not offered for it.
   const bitcoin = instrument === null || isBitcoin(instrument)
-  const bitcoinOnly = ['FVGs', 'Wave counts', 'Trend filter']
+  const bitcoinOnly = ['FVGs', 'Wave counts', 'Trend filter', 'Sudden moves']
   return (
     <div className="flex flex-col gap-1">
       <div role="group" aria-label="Chart overlays" className="flex flex-col gap-1">
@@ -47,28 +50,40 @@ export function OverlayToggles() {
             ['Trend filter', null, showTrendFilter, toggleTrendFilter],
             ['Releases', null, showReleases, toggleReleases],
             ['News', null, showNews, toggleNews],
+            ['Sudden moves', null, showMoves, toggleMoves],
             ['Log scale', null, logScale, toggleLogScale],
           ] as const
         )
           .filter(([label]) => bitcoin || !bitcoinOnly.includes(label))
-          .map(([label, key, pressed, toggle]) => (
-            <Button
-              key={label}
-              size="sm"
-              variant={pressed ? 'secondary' : 'ghost'}
-              aria-pressed={pressed}
-              aria-keyshortcuts={key?.toUpperCase()}
-              className="justify-between"
-              onClick={toggle}
-            >
-              {label}
-              {key && (
-                <kbd aria-hidden className="price text-xs text-muted-foreground">
-                  {key.toUpperCase()}
-                </kbd>
-              )}
-            </Button>
-          ))}
+          .map(([label, key, pressed, toggle]) => {
+            const button = (
+              <Button
+                key={label}
+                size="sm"
+                variant={pressed ? 'secondary' : 'ghost'}
+                aria-pressed={pressed}
+                aria-keyshortcuts={key?.toUpperCase()}
+                className="flex-1 justify-between"
+                onClick={toggle}
+              >
+                {label}
+                {key && (
+                  <kbd aria-hidden className="price text-xs text-muted-foreground">
+                    {key.toUpperCase()}
+                  </kbd>
+                )}
+              </Button>
+            )
+            // The one layer whose name alone does not say what it marks.
+            return label === 'Sudden moves' ? (
+              <div key={label} className="relative flex items-center gap-1">
+                {button}
+                <Hint term="sudden-move" bare />
+              </div>
+            ) : (
+              button
+            )
+          })}
       </div>
       {!bitcoin && (
         <p className="px-2 text-xs text-muted-foreground">

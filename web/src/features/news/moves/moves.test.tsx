@@ -5,6 +5,7 @@ import { Link } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { MOVES_LIMIT } from '@/features/news/moves/api'
+import { useMoveFocus } from '@/features/news/moves/focus'
 import { todayCount } from '@/features/news/moves/days'
 import {
   CONTEXT,
@@ -29,6 +30,7 @@ vi.mock('@/lib/supabase', () => ({
 
 beforeEach(resetStores)
 afterEach(() => {
+  useMoveFocus.getState().set(null)
   vi.unstubAllGlobals()
   vi.useRealTimers()
   onlineManager.setOnline(true)
@@ -109,13 +111,17 @@ describe('Sudden moves', () => {
     if (at === 1) expect(within(body).getByText(NO_HEADLINE)).toBeInTheDocument()
   })
 
-  it('shows the market on the chart on 15m', async () => {
+  it('asks the chart for the move, on 15m', async () => {
     useUi.getState().setTimeframe('1d')
+    useUi.setState({ showMoves: false })
     show()
     await userEvent.click(lines()[0]!)
     await userEvent.click(screen.getByRole('button', { name: 'Show on chart' }))
     expect(useUi.getState().instrument).toBe('BTCUSDT@bybit-perp')
     expect(useUi.getState().timeframe).toBe('15m')
+    // A layer that was off is on again, or there would be no mark to see.
+    expect(useUi.getState().showMoves).toBe(true)
+    expect(useMoveFocus.getState().move?.id).toBe(7)
   })
 
   it('opens the move a link names', () => {
@@ -213,11 +219,10 @@ describe('Sudden moves', () => {
     expect(lines()[1]).toHaveAttribute('aria-expanded', 'true')
   })
 
-  it('leaves nothing on the chart that would move it from its newest candles', async () => {
+  it('leaves nothing on the chart that would move it from the move', async () => {
     useGapNotice.getState().set('Showing 1d: an invented notice.')
     useUi.setState({ instrument: 'BTCUSDT@bybit-perp', selection: { kind: 'gap', id: '1' } })
     show('/news?move=7')
-    expect(screen.getByText(/at its newest candles, not at the time of the move/)).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: 'Show on chart' }))
     expect(useUi.getState().selection).toBeNull()
     expect(useGapNotice.getState().text).toBeNull()

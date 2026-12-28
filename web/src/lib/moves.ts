@@ -52,10 +52,23 @@ export interface PriceMoves {
 }
 
 export function fetchMoves(
-  { limit, before }: { limit: number; before?: number },
+  {
+    limit,
+    before,
+    since,
+    until,
+  }: {
+    limit: number
+    before?: number
+    /** Of those that ended then or later, and then or earlier. */
+    since?: string
+    until?: string
+  },
   signal?: AbortSignal,
 ): Promise<PriceMoves> {
   const params = new URLSearchParams({ limit: String(limit) })
   if (before !== undefined) params.set('before', String(before))
+  if (since !== undefined) params.set('since', since)
+  if (until !== undefined) params.set('until', until)
   return api<PriceMoves>(`/price-moves?${params}`, { signal })
 }

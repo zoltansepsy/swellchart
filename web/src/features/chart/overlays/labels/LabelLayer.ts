@@ -947,6 +947,11 @@ export class LabelLayer implements ISeriesPrimitive {
     return plain as TouchHit
   }
 
+  /** Where the layout put a spot's name, or null when it found no room. */
+  spotBox(id: string): Box | null {
+    return this.placedSpots.find((spot) => spot.members.some((m) => m.id === id)) ?? null
+  }
+
   private boxAt(x: number, y: number, owner?: string, finger?: number): TouchHit | null {
     let found: string | null = null
     let best = finger ?? REACH

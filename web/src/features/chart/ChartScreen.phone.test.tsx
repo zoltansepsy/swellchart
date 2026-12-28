@@ -50,6 +50,7 @@ vi.mock('@/features/scenarios/chart/ScenarioLayer', () => ({ ScenarioLayer: () =
 vi.mock('@/features/chart/bar/DesktopRows', () => ({ DesktopRows: () => null }))
 vi.mock('@/features/context/chart/ReleaseLayer', () => ({ ReleaseLayer: () => null }))
 vi.mock('@/features/news/chart/NewsLayer', () => ({ NewsLayer: () => null }))
+vi.mock('@/features/news/moves/chart/MovesLayer', () => ({ MovesLayer: () => null }))
 vi.mock('@/features/gaps/chart/ChartMarketOverlays', () => ({ ChartMarketOverlays: () => null }))
 vi.mock('@/features/roadmap/chart/RoadMapLayer', () => ({ RoadMapLayer: () => null }))
 vi.mock('@/features/trend/chart/TrendStripLayer', () => ({ TrendStripLayer: () => null }))
