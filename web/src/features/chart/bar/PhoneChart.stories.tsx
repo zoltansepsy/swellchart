@@ -207,6 +207,8 @@ const inApp = (data: (client: QueryClient) => void) => (
 const meta = preview.meta({
   title: 'Chart/Phone',
   component: ChartView,
+  // A phone layout in a wide window does not exist: the text check looks at 390 px only.
+  tags: ['phone-only'],
   parameters: { layout: 'fullscreen' },
   beforeEach: () => {
     resetStores()
@@ -222,7 +224,8 @@ const meta = preview.meta({
 
 export const Crowded = meta.story({ render: () => screen() })
 export const Landscape = meta.story({
-  // Its one line is cut at a portrait width, where this layout never shows.
+  // A turned phone: its line is cut at 390 px, and there is no phone in a 1440 px window, so the
+  // text check looks at neither. The picture at 844 x 390 shows it (`chart.spec.ts`).
   tags: ['desktop-only'],
   render: () => screen({ landscape: true }),
 })

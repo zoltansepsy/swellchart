@@ -126,6 +126,7 @@ export const Daily = meta.story({
 
 /** The phone's screen: its scale keeps the rows of the release names and the news marks free. */
 export const Phone = meta.story({
+  tags: ['phone-only'],
   beforeEach: setup('1h', 'phone'),
   render: () => <Story timeframe="1h" phone />,
 })

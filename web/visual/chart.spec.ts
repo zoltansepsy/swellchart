@@ -81,6 +81,21 @@ for (const { story, viewports, themes, palette = 'standard', noReady } of SHOTS)
   }
 }
 
+// The smallest phone, with the most under its chart, and a turned phone with its one line.
+const SIZED = [
+  { story: 'chart-phone--two-positions', width: 360, height: 640 },
+  { story: 'chart-phone--landscape', width: 844, height: 390 },
+]
+
+for (const { story, width, height } of SIZED) {
+  test(`${story} at ${width}x${height}, dark`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    await openStory(page, story, { theme: 'dark' })
+    await settle(page)
+    await expect(page).toHaveScreenshot(`${story}-${width}x${height}-dark.png`)
+  })
+}
+
 // A stored bar replacing a streamed one, zoomed out below 1 px per bar (conflation on): the chart
 // must reload the series instead of making a historical update, which Lightweight Charts rejects.
 test('replacing a streamed bar while zoomed out does not throw', async ({ page }) => {

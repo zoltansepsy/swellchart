@@ -48,9 +48,12 @@ async function tap(page: Page, { x, y }: { x: number; y: number }) {
   await page.touchscreen.tap(x, y)
 }
 
-/** On a phone a tap shows the card first; its "Details" opens them. */
+/**
+ * On a phone a tap shows the card first; its "Details" opens them. By a finger too: a click would
+ * leave a mouse resting on whatever was under the card.
+ */
 async function details(page: Page) {
-  await page.getByTestId('chart-hint').getByRole('button', { name: 'Details' }).click()
+  await page.getByTestId('chart-hint').getByRole('button', { name: 'Details' }).tap()
 }
 
 /** Playwright's touchscreen only taps: a hold, a drag and a pinch go through the protocol. */
@@ -100,7 +103,7 @@ test('of two shapes under a finger one reacts, and it takes the card of the othe
   await expect(card).toContainText('Bybit position · Stop')
   await expect(opened).toHaveText('closed')
   // The card lies over what is above the stop.
-  await card.getByRole('button', { name: 'Close' }).click()
+  await card.getByRole('button', { name: 'Close' }).tap()
   // The plan's entry line over a gap band: the line is first.
   await tap(page, await at(page, 'entry'))
   await details(page)

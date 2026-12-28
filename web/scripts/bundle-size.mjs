@@ -7,7 +7,8 @@ import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 
 /** kB (1000 bytes) gzipped, a little above the measured size. Raise it on purpose, with the reason. */
-const BUDGET = { scripts: 300, styles: 21 }
+// styles 22 (#152): the phone chart's own layout of rows.
+const BUDGET = { scripts: 300, styles: 22 }
 
 const dir = process.argv[2] ?? 'dist'
 const html = readFileSync(join(dir, 'index.html'), 'utf8')

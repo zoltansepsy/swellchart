@@ -6,7 +6,7 @@ import type { PhoneSlots } from '@/features/chart/bar/rows'
 import { ChartCell } from '@/features/mtf/ChartCell'
 import { ReplayBar } from '@/features/mtf/replay/ReplayBar'
 import { useMainScenarioOrder, useMtfModel } from '@/features/mtf/useMtfModel'
-import { countsText, replayLabel } from '@/features/mtf/replay/text'
+import { countsText, phoneReplayLabel } from '@/features/mtf/replay/text'
 import type { CellCounts } from '@/features/mtf/summary'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import type { Timeframe } from '@/lib/contract'
@@ -44,7 +44,7 @@ export function ReplaySingleChart({ instrument }: { instrument: Instrument }) {
             <PhoneRows
               slots={slots}
               instrument={instrument}
-              replay={replayLabel(model.time, model.stepTf)}
+              replay={phoneReplayLabel(model.time, model.stepTf)}
               stream="unavailable"
               replayCounts={{
                 total: counts?.total ?? 0,
