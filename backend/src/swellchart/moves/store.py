@@ -23,7 +23,7 @@ class StoredMove:
     instrument_id: int
     move: Move
     detected_at: datetime
-    tree_connected: bool | None  # None: Tree News was never connected
+    tree_connected: bool | None  # None: Tree News not in use, or never connected
 
 
 class MoveStore(Protocol):

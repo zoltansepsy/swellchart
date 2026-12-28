@@ -9,6 +9,7 @@ from enum import StrEnum
 
 from swellchart.domain import ContextSourceError
 from swellchart.news.model import SourceState
+from swellchart.news.sources import CLOCK_SLACK
 
 # "Heard" is written once a minute; this long without it, the connection or the worker is down.
 LOST_AFTER = timedelta(minutes=3)
@@ -61,15 +62,20 @@ def fast_news(
         case TreeState.SILENT:
             return FastNews.SILENT, since
         case TreeState.CONNECTED:
-            return FastNews.CONNECTED, connected_since(state)
+            began = connected_since(state)
+            if began is not None and began - now > CLOCK_SLACK:
+                began = None
+            return FastNews.CONNECTED, began
 
 
 def tree_state(
     state: SourceState, newest: datetime | None, now: datetime
 ) -> tuple[TreeState, datetime | None]:
-    """The state and since when; None: never."""
+    """The state and since when; None: never, or not known."""
     if state.error is ContextSourceError.REFUSED:
         return TreeState.NOT_ALLOWED, state.read_at
+    if state.read_at is not None and state.read_at - now > CLOCK_SLACK:  # the clock was wrong
+        return TreeState.LOST, None
     if state.error is not None or state.read_at is None or now - state.read_at > LOST_AFTER:
         return TreeState.LOST, state.read_at
     # Silent only after this long connected without an item: right after a start or a break

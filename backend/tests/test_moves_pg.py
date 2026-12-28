@@ -98,6 +98,17 @@ def test_a_move_and_its_headlines(pool: ConnectionPool, instrument: int) -> None
     assert moves.detected_since(NOW + MINUTE) == []
     assert moves.moves(limit=5) == [last]
     assert moves.moves(limit=5, before=number) == []
+    # By when the move ended, both ends included.
+    end = MOVE.ended_at
+    for after, upto, found in [
+        (end, None, [last]),
+        (None, end, [last]),
+        (end - MINUTE, end + MINUTE, [last]),
+        (end + MINUTE, None, []),
+        (None, end - MINUTE, []),
+    ]:
+        assert moves.moves(limit=5, since=after, until=upto) == found, (after, upto)
+    assert moves.moves(limit=5, before=number, since=end) == []
     assert sorted(h.first.key for h in news.items(list(numbers.values()))) == ["desk", "shown"]
 
     # "person" and "reply" go; what stands beside the move stays.

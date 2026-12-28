@@ -417,6 +417,10 @@ def heard(ago: timedelta, began: timedelta, **over: Any) -> SourceState:
          "not_allowed", "2026-12-25T13:00:00Z"),
         (heard(10 * MINUTE, HOUR), "lost", "2026-12-25T13:50:00Z"),
         (heard(timedelta(), HOUR), "connected", "2026-12-25T13:00:00Z"),
+        # A time ahead of now: within the slack it counts, further ahead the clock was wrong.
+        (heard(-4 * MINUTE, HOUR), "connected", "2026-12-25T13:00:00Z"),
+        (heard(-HOUR, HOUR), "lost", None),
+        (heard(timedelta(), -HOUR), "connected", None),
         (heard(timedelta(), 4 * HOUR), "silent", "2026-12-25T10:00:00Z"),
         (heard(timedelta(), HOUR, switched_off=True), "not_in_use", None),
         (SourceState(NewsSource.TREE, AT, None, AT, switched_off=True), "not_in_use", None),

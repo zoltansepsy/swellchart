@@ -93,6 +93,7 @@ def test_a_switch_that_could_not_be_stored_is_tried_again(
     assert "tree: its switch was not stored: ZeroDivisionError" in caplog.text
     jobs = {job.id: job for job in scheduler.get_jobs()}
     assert set(jobs) == {"tree_prune", "tree_switch"}
+    assert jobs["tree_switch"].misfire_grace_time is None
     monkeypatch.setattr(store, "switch_tree", real)
     jobs["tree_switch"].func()
     assert store.states()[TREE].switched_off

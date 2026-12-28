@@ -94,7 +94,14 @@ def add_tree_jobs(
         except Exception as exc:
             log.error("tree: its switch was not stored: %s", type(exc).__name__)
         at = clock() + _SWITCH_RETRY
-        scheduler.add_job(note_switch, "date", run_date=at, id="tree_switch", replace_existing=True)
+        scheduler.add_job(
+            note_switch,
+            "date",
+            run_date=at,
+            id="tree_switch",
+            replace_existing=True,
+            misfire_grace_time=None,  # however late: it must not be dropped
+        )
 
     def nightly() -> None:
         try:

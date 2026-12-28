@@ -13,7 +13,7 @@ import polars as pl
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from psycopg import errors
+from psycopg import connect, errors
 from psycopg_pool import ConnectionPool
 
 from swellchart.api.gaps import get_now
@@ -275,6 +275,7 @@ def test_the_code_runs_before_the_migration_of_the_switch(pool: ConnectionPool) 
         Path(__file__).parents[2] / "supabase/migrations/20261227000700_tree_switched_off.sql"
     )
     store = PostgresNewsStore(pool)
+    applied = False
     with pool.connection() as conn:
         conn.execute(
             "alter table news_source drop constraint news_source_read_or_failed, "
@@ -283,14 +284,26 @@ def test_the_code_runs_before_the_migration_of_the_switch(pool: ConnectionPool) 
             "check (read_at is not null or error is not null)"
         )
     try:
-        store.save_read(
-            NewsSource.TREE, [], received_at=NOW, etag=None, last_modified=None, next_try_at=NOW
-        )
-        assert store.states()[NewsSource.TREE].switched_off is False
         with pytest.raises(errors.UndefinedColumn):
             store.switch_tree(off=True, at=NOW)
         store.forget()
         assert store.states() == {}
+        store.save_read(
+            NewsSource.TREE, [], received_at=NOW, etag=None, last_modified=None, next_try_at=NOW
+        )
+        # More than psycopg's threshold, so that the statement is prepared on the connection. After
+        # the failure above: a rollback makes psycopg forget what it prepared.
+        for _ in range(8):
+            assert store.states()[NewsSource.TREE].switched_off is False
+        # Applied by another connection; the warm one goes on reading.
+        assert URL is not None
+        with connect(URL) as other:
+            other.execute(migration.read_bytes())
+        applied = True
+        assert store.states()[NewsSource.TREE].switched_off is False
+        store.switch_tree(off=True, at=NOW)
+        assert store.states()[NewsSource.TREE].switched_off is True
     finally:
-        with pool.connection() as conn:
-            conn.execute(migration.read_bytes())
+        if not applied:
+            with pool.connection() as conn:
+                conn.execute(migration.read_bytes())

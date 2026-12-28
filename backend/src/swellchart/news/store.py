@@ -336,9 +336,14 @@ class PostgresNewsStore:
             exact_connection(self._pool()) as conn,
             conn.cursor(row_factory=dict_row) as cur,
         ):
-            # Every column: `switched_off` is missing until its migration is applied.
+            # Through jsonb: `switched_off` is missing until its migration is applied. Never
+            # `select *`: a statement prepared before the migration would fail after it.
             rows = cur.execute(
-                "select * from news_source where source = any(%s)", [_KNOWN]
+                "select source, tried_at, read_at, next_try_at, error, error_note, failures, "
+                "etag, last_modified, "
+                "coalesce((to_jsonb(news_source) ->> 'switched_off')::boolean, false) "
+                "as switched_off from news_source where source = any(%s)",
+                [_KNOWN],
             ).fetchall()
         found = {}
         for r in rows:
@@ -352,7 +357,7 @@ class PostgresNewsStore:
                 r["failures"],
                 r["etag"],
                 r["last_modified"],
-                r.get("switched_off", False),
+                r["switched_off"],
             )
         return found
 

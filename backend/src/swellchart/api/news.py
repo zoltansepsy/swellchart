@@ -88,7 +88,7 @@ class HeadlineOut(BaseModel):
 class FastNewsOut(BaseModel):
     state: FastNews
     # connected: since when; lost: last heard; silent: the last item, or the connection's start;
-    # not_allowed: last heard, null if never; else null.
+    # not_allowed: last heard, null if never; else null. Null too for a time that lies ahead.
     since: datetime | None
 
 

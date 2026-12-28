@@ -469,6 +469,23 @@ def check_the_posts_filter_and_the_switch(store: NewsStore) -> None:
     assert NewsSource.TREE not in store.states()
 
 
+def check_the_posts_filter_with_a_cursor(store: NewsStore) -> None:
+    """Posts and articles listed at the same time: the id decides, and none is lost or twice."""
+    made = [pushed(str(n), f"Bitcoin {n}") for n in range(6)]
+    store.save_pushed(
+        [replace(p, kind=NewsKind.ARTICLE) if n % 2 else p for n, p in enumerate(made)]
+    )
+    for posts, keys in ((True, ["4", "2", "0"]), (False, ["5", "3", "1"])):
+        seen, before = [], None
+        for _ in range(4):
+            found = store.headlines(limit=1, sources=[NewsSource.TREE], posts=posts, before=before)
+            if not found:
+                break
+            seen.append(found[0].first.key)
+            before = (found[0].first.listed_at, found[0].first.id)
+        assert seen == keys, posts
+
+
 CHECKS = (
     check_pushed_versions_and_places,
     check_the_same_text_is_shown_once_a_day,
@@ -476,6 +493,7 @@ CHECKS = (
     check_everything_of_tree_can_be_deleted,
     check_tree_only_when_named,
     check_the_posts_filter_and_the_switch,
+    check_the_posts_filter_with_a_cursor,
     check_tree_marks_only_when_named,
     check_marks,
     check_a_title_changed_back_is_a_third_version,

@@ -424,12 +424,15 @@ def test_the_list(client: TestClient, trader: Headers, market: Market) -> None:
     for query, count in [
         (f"since={end}", 1),
         (f"until={end}", 1),
-        (f"since={end}&until={end}", 1),
+        ("since=2026-12-25T11:00:00Z&until=2026-12-25T13:00:00Z", 1),
         ("since=2026-12-25T13:00:00Z", 0),
         ("until=2026-12-25T11:00:00Z", 0),
     ]:
         found = client.get(f"/price-moves?{query}", headers=trader).json()
         assert (len(found["moves"]), found["more"]) == (count, False), query
+    for since in (end, "2026-12-25T13:00:00Z"):
+        query = f"/price-moves?since={since}&until={end}"
+        assert client.get(query, headers=trader).status_code == 422, query
     # Without a time zone nothing can be compared.
     assert client.get("/price-moves?since=2026-12-25T13:00:00", headers=trader).status_code == 422
     stored = market.moves.stored

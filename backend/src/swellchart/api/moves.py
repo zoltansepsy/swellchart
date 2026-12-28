@@ -6,7 +6,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import AwareDatetime, BaseModel
 
 from swellchart.api.auth import UserDep
@@ -58,7 +58,8 @@ class PriceMoveOut(BaseModel):
     size: float  # a fraction: 0.015 is 1.5%
     usual_size: float
     threshold: float
-    # False: not connected all the time, so a headline may be missing; None: never connected. True
+    # False: not connected all the time, so a headline may be missing; None: not in use, or never
+    # connected. True
     # does not mean that nothing is missing.
     tree_connected: bool | None
     headlines: list[MoveHeadlineOut]  # published around that time, the newest first
@@ -126,6 +127,8 @@ def list_price_moves(
     since: Annotated[AwareDatetime | None, Query(description="ended then or later")] = None,
     until: Annotated[AwareDatetime | None, Query(description="ended then or earlier")] = None,
 ) -> PriceMovesOut:
+    if since is not None and until is not None and since >= until:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "`since` must be before `until`")
     asked = store.moves(limit=limit + 1, before=before, since=since, until=until)
     found = asked[:limit]
     links = store.links([m.id for m in found])
