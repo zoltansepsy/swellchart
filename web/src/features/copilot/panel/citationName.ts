@@ -1,19 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { fetchGap, findCachedGap, gapKeys } from '@/features/gaps/api'
+import { fetchGap, findCachedGap } from '@/features/gaps/api'
 import { isBitcoin, plainName } from '@/features/instruments/instruments'
 import { findCachedScenario, scenarioKeys, type ScenarioDetail } from '@/features/scenarios/api'
 import { api } from '@/lib/api'
 import { refLabel, type CopilotRef } from '@/lib/copilot'
 import type { Gap } from '@/lib/gaps'
-
-const CANDLES: Record<string, string> = {
-  '15m': '15 min',
-  '1h': '1 hour',
-  '4h': '4 hours',
-  '1d': '1 day',
-  '1w': '1 week',
-}
 
 /** "CME gap 17 Dec (4512)": the day it appeared, and the number the answer uses. */
 function gapName(gap: Gap): string {
