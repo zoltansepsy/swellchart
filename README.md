@@ -1297,7 +1297,8 @@ their details and form, the road map on the chart, the engine's view of a road m
 (`Chart/Dense`, every layer on) also at 360, 768, 1280 and 1920 px and zoomed in and out, in the same
 Playwright image (needs Docker). A story that forces the desktop layout or the desktop drawer carries
 the story tag `desktop-only` and is not opened at 390 px: the app never shows that layout in a
-phone's window. It reads every text on the page and on the chart's canvases, and
+phone's window. A story of the phone's layout carries `phone-only` and is opened at 390 px only.
+It reads every text on the page and on the chart's canvases, and
 finds:
 
 | Rule | It fails when |

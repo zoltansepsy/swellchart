@@ -8,6 +8,8 @@ interface LivePriceProps {
   value: number | null | undefined
   decimals: number
   className?: string
+  /** The number starts at the left edge, in line with its name above; the arrow follows it. */
+  flush?: boolean
 }
 
 type Direction = 'up' | 'down' | 'flat'
@@ -16,7 +18,7 @@ type Direction = 'up' | 'down' | 'flat'
  * A price that flashes for 300 ms when it changes, with a direction arrow so the change is not
  * only a colour (spec: Visual language). It does not flash on the first value.
  */
-export function LivePrice({ value, decimals, className }: LivePriceProps) {
+export function LivePrice({ value, decimals, className, flush = false }: LivePriceProps) {
   const [shown, setShown] = useState(value)
   const [flash, setFlash] = useState<{ dir: Direction; count: number }>({ dir: 'flat', count: 0 })
 
@@ -29,21 +31,28 @@ export function LivePrice({ value, decimals, className }: LivePriceProps) {
   }
 
   const { dir, count } = flash
-  return (
-    <span className={cn('price inline-flex items-center gap-1', className)} data-direction={dir}>
+  const arrow = (
+    <>
       {dir === 'up' && <ArrowUp className="size-3 text-bull" aria-hidden />}
       {dir === 'down' && <ArrowDown className="size-3 text-bear" aria-hidden />}
       {dir === 'flat' && <span className="size-3" aria-hidden />}
+    </>
+  )
+  return (
+    <span className={cn('price inline-flex items-center gap-1', className)} data-direction={dir}>
+      {!flush && arrow}
       <span
         key={count}
         className={cn(
-          'rounded-sm px-0.5',
+          'rounded-sm',
+          !flush && 'px-0.5',
           dir === 'up' && 'animate-flash-up',
           dir === 'down' && 'animate-flash-down',
         )}
       >
         {formatPrice(value, decimals)}
       </span>
+      {flush && arrow}
     </span>
   )
 }

@@ -1,5 +1,7 @@
 import { useEffect, useMemo } from 'react'
 
+import { useLayout } from '@/app/layout'
+import { RELEASE_ROW } from '@/features/chart/overlays/bottomBand'
 import {
   useChart,
   useSeriesPrimitive,
@@ -15,6 +17,7 @@ import { nextPerEvent, RELEASE_NAMES, releaseTime } from '@/features/context/rel
 
 function ReleaseOverlay() {
   const { controller } = useChart()
+  const phone = useLayout().mode === 'phone'
   const { data, now } = useReleaseNow()
   const primitive = useSeriesPrimitive(
     useMemo(
@@ -36,10 +39,23 @@ function ReleaseOverlay() {
           return logical === null ? null : controller.logicalToX(logical)
         },
         size: () => controller.chart.paneSize(0),
+        phone,
       }),
-    [marks, controller],
+    [marks, controller, phone],
   )
   useSpots('releases', spots)
+  useEffect(() => {
+    controller.setBottomRow('releases', () => {
+      const width = controller.chart.timeScale().width()
+      const seen = marks.some((mark) => {
+        const logical = controller.timeToLogical(mark.time)
+        const x = logical === null ? null : controller.logicalToX(logical)
+        return x !== null && x >= 0 && x <= width
+      })
+      return seen ? RELEASE_ROW : 0
+    })
+    return () => controller.setBottomRow('releases', null)
+  }, [marks, controller])
   const source = useMemo<MarkSource>(
     () => ({
       group: 'Other',

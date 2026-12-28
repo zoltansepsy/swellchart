@@ -49,3 +49,16 @@ describe('release names', () => {
     expect(releaseCard(marks, 0, 'gap:1')).toBeNull()
   })
 })
+
+describe('on a phone', () => {
+  it('falls back to the short word, never a dot over the candles', () => {
+    const marks = [{ time: 1, events: ['cpi' as const], state: 'due' as const }]
+    const where = { x: () => 100, size: () => ({ width: 400, height: 300 }) }
+    expect(releaseSpots(marks, { ...where, phone: true })[0]).toMatchObject({
+      short: 'CPI',
+      shortOver: false,
+      atNewest: true,
+    })
+    expect(releaseSpots(marks, where)[0]).toMatchObject({ short: '•', shortOver: true })
+  })
+})

@@ -345,4 +345,22 @@ describe('WholeCountLayer', () => {
     for (const name of ['Normal scale', 'Newest bars'])
       expect(screen.getByRole('button', { name })).toHaveClass('h-10')
   })
+
+  it('stands in a row beside the chart on a phone, and covers nothing of it', async () => {
+    useUi.setState({ layoutMode: 'phone' })
+    const row = document.body.appendChild(document.createElement('div'))
+    const props = { counts: null, hasOlder: true, loadingOlder: false, row }
+    const onRetry = vi.fn()
+    const view = render(<WholeCountLayer {...props} olderFailed={false} />)
+    await ask(countFrom(100))
+    expect(row).toHaveTextContent('Loading older prices to show the whole count')
+    // Nothing else on a phone says that the page failed, or asks for it again.
+    view.rerender(<WholeCountLayer {...props} olderFailed onRetry={onRetry} />)
+    expect(row).toHaveTextContent('Older prices could not be loaded')
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(onRetry).toHaveBeenCalled()
+    expect(controller.labels.setReserved).not.toHaveBeenCalled()
+    expect(controller.setFooterTop).not.toHaveBeenCalled()
+    row.remove()
+  })
 })

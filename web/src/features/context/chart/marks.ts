@@ -3,7 +3,7 @@ import { ABOVE_STRIP } from '@/features/chart/overlays/bottomBand'
 import type { SpotLabel } from '@/features/chart/overlays/labels/types'
 import type { MarkCard } from '@/features/chart/overlays/marks'
 import { placeMarks, weight, type ReleaseMark } from '@/features/context/chart/releaseMarks'
-import { releaseTime } from '@/features/context/releases'
+import { RELEASE_SHORT, releaseTime } from '@/features/context/releases'
 import { label, type TermKey } from '@/features/help/terms'
 import type { ReleaseEvent } from '@/lib/releases'
 
@@ -26,6 +26,8 @@ export const releaseName = (mark: ReleaseMark) => mark.events.map((e) => label(T
 export interface Where {
   x: (time: number) => number | null
   size: () => { width: number; height: number }
+  /** A phone names a line by its short word rather than a dot, also next to the newest candle. */
+  phone?: boolean
 }
 
 /** A name under each line, and the note that takes their place when the lines would crowd. */
@@ -49,8 +51,9 @@ export function releaseSpots(marks: readonly ReleaseMark[], where: Where): SpotL
   const spots: SpotLabel[] = marks.map((mark) => ({
     id: releaseId(mark),
     text: releaseName(mark),
-    short: '•',
-    shortOver: true,
+    short: where.phone ? mark.events.map((e) => RELEASE_SHORT[e]).join(' · ') : '•',
+    shortOver: !where.phone,
+    atNewest: where.phone,
     tone: mark.state === 'due' ? 'warning' : 'muted',
     look: mark.state === 'past' ? 'faded' : 'plate',
     // The more important name stays where two would touch.

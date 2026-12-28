@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   countsText,
+  phoneReplayLabel,
   replayAnnouncement,
   replayLabel,
   replayTimeText,
@@ -16,6 +17,16 @@ describe('replay texts', () => {
     expect(replayLabel(close, '1h')).toBe('Replay: bars up to Mon 21 Dec 2026 14:00 UTC')
     expect(replayAnnouncement(close, '1h')).toBe('Replay at Mon 21 Dec 2026 14:00 UTC.')
     expect(countsText(close, '4h')).toBe('Counts as of Mon 21 Dec 2026 14:00 UTC')
+  })
+  it('are short on a phone, with the year only when it is another one', () => {
+    const close = at('2026-12-18T13:00:00Z')
+    const now = new Date('2026-12-21T15:00:00Z')
+    expect(phoneReplayLabel(close, '1h', now)).toBe('Replay, up to 18 Dec 13:00 UTC')
+    expect(phoneReplayLabel(close, '1d', now)).toBe('Replay, through 17 Dec')
+    expect(phoneReplayLabel(close, '1w', now)).toBe('Replay, through week of 7 Dec')
+    expect(phoneReplayLabel(close, '1h', new Date('2027-01-02T00:00:00Z'))).toBe(
+      'Replay, up to 18 Dec 2026 13:00 UTC',
+    )
   })
   it('name the last daily bar included, not the day after it', () => {
     const close = at('2026-12-17T00:00:00Z') // the close of Wednesday the 16th

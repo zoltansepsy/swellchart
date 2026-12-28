@@ -1,5 +1,5 @@
 import { AlertTriangle, ArrowDown, ArrowUp, History } from 'lucide-react'
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 
 import { LivePrice } from '@/components/LivePrice'
@@ -12,7 +12,6 @@ import {
   nearestLevel,
   streamStatusLabel,
 } from '@/features/chart/readout'
-import { useAxisWidth } from '@/features/chart/useAxisWidth'
 import { useBannerInset } from '@/features/chart/useBannerInset'
 import type { LiveStatus } from '@/features/prices/useLiveCandles'
 import { formatPct, formatPrice, formatVolume } from '@/lib/format'
@@ -28,8 +27,6 @@ interface ChartLegendProps {
   statusOverride?: string
   /** "about 8 h": the market's data arrives that late. Not shown with `statusOverride`. */
   delay?: string | null
-  /** On a phone it stands in the Details sheet, not over the chart. */
-  sheet?: boolean
   /** Extra rows under the readout (the scenario picker); interactive. */
   children?: ReactNode
 }
@@ -46,7 +43,7 @@ const SLOT_STYLE: Record<ReadoutSlot, { label: string; className: string }> = {
   gap: { label: 'Gap', className: 'text-gap-cme' },
 }
 
-export function Change({ pct }: { pct: number | null }) {
+function Change({ pct }: { pct: number | null }) {
   if (pct === null) return <span className="price text-muted-foreground">—</span>
   const up = pct > 0
   const down = pct < 0
@@ -66,10 +63,9 @@ export function ChartLegend({
   feedStale,
   statusOverride,
   delay,
-  sheet = false,
   children,
 }: ChartLegendProps) {
-  const { controller, store, decimals, timeframe, readoutSlots } = useChart()
+  const { chart, controller, store, decimals, timeframe, readoutSlots } = useChart()
   const latest = useStore(store, (s) => s.latest)
   const crosshair = useStore(store, (s) => s.crosshair)
   const crosshairPrice = useStore(store, (s) => s.crosshairPrice)
@@ -83,8 +79,7 @@ export function ChartLegend({
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = box.current
-    // In the sheet it takes no room from the chart.
-    if (!el || sheet) return
+    if (!el) return
     const measure = () => {
       const { offsetLeft: x, offsetTop: y, offsetWidth: w, offsetHeight: h } = el
       controller.setLegendBottom(y + h)
@@ -97,9 +92,20 @@ export function ChartLegend({
       observer.disconnect()
       controller.labels.setReserved('legend', [])
     }
-  }, [controller, inset, sheet])
+  }, [controller, inset])
 
-  const axisWidth = useAxisWidth()
+  // The legend never reaches under the price axis: its room is the chart minus the axis as wide
+  // as it really is (axis tags such as "Inv 92,506.51" widen it), kept current on every render.
+  const axisWidth = useSyncExternalStore(
+    (notify) => {
+      // The time scale resizes whenever the axis does (a tag widens it, the window changes).
+      // The library fires this before it stores the new axis width: read it after the layout.
+      const later = () => queueMicrotask(notify)
+      chart.timeScale().subscribeSizeChange(later)
+      return () => chart.timeScale().unsubscribeSizeChange(later)
+    },
+    () => chart.priceScale('right').width(),
+  )
 
   const shown = crosshair ?? latest
   const p = (v: number) => formatPrice(v, decimals)
@@ -138,12 +144,8 @@ export function ChartLegend({
     <div
       ref={box}
       data-testid="chart-legend"
-      className={sheet ? 'px-2 pb-4' : 'pointer-events-none absolute left-2 z-10'}
-      style={
-        sheet
-          ? undefined
-          : { top: 8 + inset, maxWidth: `calc(100% - ${Math.max(axisWidth, 64) + 16}px)` }
-      }
+      className="pointer-events-none absolute left-2 z-10"
+      style={{ top: 8 + inset, maxWidth: `calc(100% - ${Math.max(axisWidth, 64) + 16}px)` }}
     >
       <div className="inline-flex max-w-full flex-col gap-0.5 rounded-md bg-chart-background/85 px-2 py-1 text-xs">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
