@@ -39,11 +39,12 @@ export interface Headline {
   /** When the latest version arrived; null: never edited. */
   edited_at: string | null
   versions: number
-  kind: NewsKind
+  /** This, `handle` and `official`: absent from an older server. */
+  kind?: NewsKind
   /** Of a post: the account. */
-  handle: string | null
+  handle?: string | null
   /** That account is an official body's. */
-  official: boolean
+  official?: boolean
 }
 
 export interface NewsSourceState {
@@ -61,25 +62,33 @@ export interface NewsPage {
   sources: NewsSourceState[]
   next: string | null
   /** The first headline after this page is a post: a run of posts at its end may go on. */
-  continues_with_post: boolean
+  continues_with_post?: boolean
   /** The fast source (Tree News), and since when; `since` null: it says no time. */
-  fast_news: { state: FastNewsState; since: string | null }
+  fast_news?: { state: FastNewsState; since: string | null }
 }
+
+/** Only the fast source has posts. The server applies it, so that paging stays right. */
+export type NewsPosts = 'all' | 'without' | 'only'
 
 export interface NewsFilter {
   /** Null: all. */
   topic: NewsTopic | null
-  source: NewsSource | null
+  source: NewsSource | 'tree' | null
+  /** Absent: all. */
+  posts?: NewsPosts
 }
 
 export function fetchNews(
-  { topic, source }: NewsFilter,
+  { topic, source, posts = 'all' }: NewsFilter,
   { limit, before }: { limit: number; before?: string },
   signal?: AbortSignal,
 ): Promise<NewsPage> {
   const params = new URLSearchParams()
   if (topic) params.set('topic', topic)
   if (source) params.set('source', source)
+  // Without a source the server gives the feeds only, unless all are asked for.
+  else params.set('all_sources', 'true')
+  if (posts !== 'all') params.set('posts', posts)
   params.set('limit', String(limit))
   if (before) params.set('before', before)
   return api<NewsPage>(`/news?${params}`, { signal })

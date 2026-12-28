@@ -1,4 +1,4 @@
-import { focusManager } from '@tanstack/react-query'
+import { focusManager, onlineManager } from '@tanstack/react-query'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi, afterEach } from 'vitest'
@@ -19,6 +19,7 @@ afterEach(() => {
   vi.unstubAllEnvs()
   vi.useRealTimers()
   focusManager.setFocused(undefined)
+  onlineManager.setOnline(true)
 })
 
 function show(seed?: Parameters<typeof Providers>[0]['seed']) {
@@ -29,7 +30,7 @@ function show(seed?: Parameters<typeof Providers>[0]['seed']) {
   )
 }
 
-const FIRST = `GET /news?limit=${SCREEN_LIMIT}`
+const FIRST = `GET /news?all_sources=true&limit=${SCREEN_LIMIT}`
 const titles = () => screen.getAllByRole('listitem').map((li) => li.querySelector('p')!.textContent)
 
 describe('News screen', () => {
@@ -52,7 +53,8 @@ describe('News screen', () => {
 
   it('opens an article in a new tab', () => {
     show((c) => seedNews(c, newsPage({ headlines: [newsHeadlines.live] })))
-    const link = screen.getByRole('link', { name: /Example Chain fund/ })
+    const link = screen.getByRole('link', { name: /^Open\b.*new tab/ })
+    expect(link).toHaveAccessibleDescription(newsHeadlines.live.title)
     expect(link).toHaveAttribute('href', newsHeadlines.live.link)
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
@@ -121,7 +123,10 @@ describe('News screen', () => {
   it('filters by topic and source, and offers all again when nothing matches', async () => {
     const calls = fakeApi({
       [FIRST]: [200, newsPage()],
-      [`GET /news?topic=etf&limit=${SCREEN_LIMIT}`]: [200, newsPage({ headlines: [] })],
+      [`GET /news?topic=etf&all_sources=true&limit=${SCREEN_LIMIT}`]: [
+        200,
+        newsPage({ headlines: [] }),
+      ],
       [`GET /news?topic=etf&source=sec&limit=${SCREEN_LIMIT}`]: [200, newsPage({ headlines: [] })],
     })
     show()
@@ -141,7 +146,7 @@ describe('News screen', () => {
     const next = '2026-12-18T16:20:00Z~2'
     fakeApi({
       [FIRST]: [200, newsPage({ next })],
-      [`GET /news?limit=${SCREEN_LIMIT}&${new URLSearchParams({ before: next })}`]: [
+      [`${FIRST}&${new URLSearchParams({ before: next })}`]: [
         200,
         newsPage({ headlines: [headline(1, { received_at: '2026-12-17T10:00:00Z' })] }),
       ],
@@ -269,5 +274,37 @@ describe('News screen', () => {
     await act(() => vi.advanceTimersByTimeAsync(61_000))
     expect(await screen.findByText(/^Could not refresh\. Shown as read at /)).toBeInTheDocument()
     expect(screen.getAllByRole('listitem')).toHaveLength(5)
+  })
+
+  it('claims no connection once offline', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    fakeApi({})
+    show((c) =>
+      seedNews(c, newsPage({ fast_news: { state: 'connected', since: '2026-12-21T09:00:00Z' } })),
+    )
+    expect(screen.getByText(/connected\. Posts arrive/)).toBeInTheDocument()
+    act(() => onlineManager.setOnline(false))
+    await act(() => vi.advanceTimersByTimeAsync(61_000))
+    expect(screen.queryByText(/connected\. Posts arrive/)).toBeNull()
+    expect(screen.getByText(/^Could not refresh\. Shown as read at/)).toBeInTheDocument()
+  })
+
+  it.each([
+    ['not_in_use', 'Fast news is not in use, so its headlines are not collected.'],
+    ['never_connected', 'Fast news has not been connected yet.'],
+  ] as const)('says why a list of fast news alone is empty (%s)', (state, words) => {
+    const filter = { topic: null, source: 'tree' as const }
+    render(
+      <Providers
+        path="/news"
+        seed={(c) =>
+          seedNews(c, newsPage({ headlines: [], fast_news: { state, since: null } }), { filter })
+        }
+      >
+        <NewsScreen initialFilter={filter} />
+      </Providers>,
+    )
+    expect(screen.getByText(words, { exact: false })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Show all' })).toBeInTheDocument()
   })
 })

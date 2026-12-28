@@ -648,6 +648,21 @@ const CONTEXT = group('Market mood, releases, news and trend', {
     used: ['news'],
     related: ['news-mark'],
   },
+  post: {
+    hint: 'Something an account wrote on X or Truth Social. Anyone can be wrong: it is context, not a fact.',
+    used: ['news'],
+    related: ['fast-news'],
+  },
+  'not-live': {
+    hint: 'The app did not see this as it came out, so it may be much older than when it arrived.',
+    used: ['news'],
+    related: ['received'],
+  },
+  'fast-news': {
+    hint: 'A news source, Tree News, that delivers within seconds. While it is broken, headlines may be missing.',
+    used: ['news'],
+    related: ['post'],
+  },
   'trend-filter': {
     hint: 'Says whether Bitcoin is above its closes of earlier weeks and months. It is meant to limit losses, not to find trades.',
     more: 'Once a day it compares the last close with four earlier ones. When most are lower, the trend is up. It does not change your counts or plans.',

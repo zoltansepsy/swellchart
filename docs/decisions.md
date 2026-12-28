@@ -3,6 +3,17 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-28 · Tree News in the news list (#140)
+
+- **Posts in a row fold into one line** (the owner's choice over showing every post): official bodies and the feeds
+  stay in sight on a busy day. Two posts are not worth a line of their own. Official accounts and hacks or outages
+  are never folded.
+- **"At least"** stands before the number when the loaded list ends inside a run: the server only says that the next
+  item is a post.
+- **A row that is being read is not folded away** when a newer post arrives: the line that would take it opens.
+- **The title is text, the link stands beside it** ("Open", "Open on X"), with a touch area of 40 px on a phone.
+- **Tree News is "Fast news"** where the app speaks of the source, and "Fast news (Tree News)" in the source filter.
+
 ## 2026-12-28 · A help panel (#132)
 
 - **"On this screen" comes from the `used` field of each term**, checked against the screens: a few words a

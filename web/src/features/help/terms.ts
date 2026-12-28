@@ -127,6 +127,9 @@ export const TERMS = {
   fed: { label: 'Fed decision' },
   'news-mark': { label: 'News', unit: 'headlines' },
   received: { label: 'Received', unit: 'time' },
+  post: { label: 'Post' },
+  'not-live': { label: 'Not received live' },
+  'fast-news': { label: 'Fast news' },
   'trend-filter': { label: 'Trend filter', unit: 'up, flat' },
   'size-limit': { label: 'Size limit', unit: '%' },
 

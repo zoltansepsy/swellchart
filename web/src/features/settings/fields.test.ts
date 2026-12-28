@@ -22,9 +22,8 @@ const specs = [
   // Hidden for now, and checked like the others.
   ...(SHOW_VIEW_SETTING ? [] : [VIEW_FIELD]),
 ]
-/** Settings the app writes by itself, and `news_tree`, whose switch comes when the news list
- * knows Tree News. */
-const WITHOUT_FIELD = ['display.seen', 'alerts.news_tree']
+/** Settings the app writes by itself. */
+const WITHOUT_FIELD = ['display.seen']
 /** Read by nothing, so not shown: the values stay as they are. */
 const READ_BY_NOTHING = ['swings.atr_multiples', 'swings.percent_levels']
 const PLAIN_NUMBERS = [
