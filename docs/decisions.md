@@ -15,6 +15,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **"Start the tour again" and "Show all hints again"** come with the tour (pull request 11).
 - **Texts corrected:** a count's invalid level may end it on a touch or only on a close (an admin's setting and the
   pattern decide), and the position on the chart has one switch for all its levels.
+- **After the review:** a closed panel steps back off its history entry instead of rewriting it, which would
+  leave the same screen twice and one press of back doing nothing; "forward" onto it therefore does nothing.
+  "Show me" first steps back, then opens its screen. The gap statistics keep their choices on back and forward.
 
 ## 2026-12-28 · What the news list and the chart get from the server (#140)
 
