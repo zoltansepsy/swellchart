@@ -1,5 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect, type ComponentProps } from 'react'
 import { Outlet, useLocation } from 'react-router'
@@ -30,6 +30,7 @@ import { Providers } from '@/test/Providers'
 import { useMatchReview } from '@/stores/matchReview'
 import { seedTrend } from '@/test/trendFixtures'
 import { useUi } from '@/stores/ui'
+import { hints, unlisted } from '@/test/helpHints'
 
 vi.mock('@/lib/supabase', () => ({
   supabase: { auth: { getSession: async () => ({ data: { session: null } }) } },
@@ -75,6 +76,15 @@ const cards = () => screen.queryAllByRole('article')
 const radio = (name: string) => screen.getByRole('radio', { name })
 
 describe('PlansScreen', () => {
+  it('lists every word it has a hint for in the help panel', async () => {
+    show()
+    for (const fold of screen.queryAllByRole('button', { expanded: false })) {
+      fireEvent.click(fold)
+    }
+    expect(hints().length).toBeGreaterThan(5)
+    expect(unlisted('plans')).toEqual([])
+  })
+
   it('shows the open plans by default, and keeps the filter in the URL', async () => {
     show()
     expect(cards()).toHaveLength(2)

@@ -13,7 +13,16 @@ export type TermGroup =
   | 'Road maps, backtests and the app'
 
 export type Screen =
-  'chart' | 'counts' | 'plans' | 'gaps' | 'news' | 'road-maps' | 'backtests' | 'bybit' | 'settings'
+  | 'chart'
+  | 'counts'
+  | 'plans'
+  | 'gaps'
+  | 'news'
+  | 'road-maps'
+  | 'backtests'
+  | 'bybit'
+  | 'settings'
+  | 'market-cap'
 
 export interface TermText {
   /** At most 140 characters, shown in the card. */
@@ -21,7 +30,7 @@ export interface TermText {
   /** For the help panel. */
   more?: string
   group: TermGroup
-  /** The screens that show the term. */
+  /** The screens that show the term, the one "Show me" goes to first. */
   used: readonly Screen[]
   related?: readonly TermKey[]
 }
@@ -36,6 +45,7 @@ const EVERYWHERE: readonly Screen[] = [
   'backtests',
   'bybit',
   'settings',
+  'market-cap',
 ]
 
 type Row = Omit<TermText, 'group'>
@@ -49,26 +59,26 @@ function group<K extends TermKey>(name: TermGroup, rows: Record<K, Row>): Record
 const PRICE_AND_CHART = group('Price and chart', {
   'price-now': {
     hint: 'The last price traded on this market.',
-    more: 'It changes all the time while the market is live. If no new price arrives, the app says since when.',
+    more: 'It changes all the time while the market is live. If no new price arrives, the app says since when. CME prices reach the app hours late; the app then says how late.',
     used: ['chart'],
     related: ['stale', 'change'],
   },
   change: {
     hint: 'How far price is from the end of the candle before this one.',
-    more: 'On the 1 day chart that is the change since 00:00 UTC. On the 1 hour chart it is the change in this hour.',
+    more: 'On the 1 day chart that is the change since 00:00 UTC, or since the last price before a pause of the market. On the 1 hour chart it is the change in this hour.',
     used: ['chart'],
     related: ['price-now', 'candle'],
   },
   candle: {
     hint: 'One bar for one stretch of time: where price started, how high and low it went, and where it ended.',
     more: 'Green: it ended higher than it started. Red: lower. With the colour-blind palette these are blue and orange. A candle in the warning colour holds an unconfirmed spike. The thick part is start to end, the thin lines are the highest and lowest price.',
-    used: ['chart'],
+    used: ['chart', 'settings'],
     related: ['timeframe', 'open', 'high', 'low', 'close'],
   },
   timeframe: {
     hint: 'How much time one candle covers.',
     more: 'Short candles show detail, long candles show the big picture. The app reads each length on its own, so the readings can differ.',
-    used: ['chart', 'counts'],
+    used: ['chart', 'counts', 'plans', 'gaps', 'backtests', 'settings', 'road-maps'],
     related: ['candle', 'different-ways'],
   },
   open: { hint: 'The first price of this candle.', used: ['chart'], related: ['candle'] },
@@ -105,14 +115,14 @@ const PRICE_AND_CHART = group('Price and chart', {
   },
   cme: {
     hint: 'Contracts on the price, traded at the Chicago exchange CME. It pauses at set times, and its chart can have gaps there.',
-    more: "Shares, gold and oil contracts still close at weekends and for an hour each day. Bitcoin contracts trade around the clock since 29 May 2026, with two short pauses. The app's CME prices arrive hours late, and it says how late.",
-    used: ['chart', 'gaps'],
+    more: "Shares, gold and oil contracts still close at weekends and for an hour each day. Bitcoin contracts have traded around the clock since 29 May 2026, with a pause of 2 minutes on weekdays and of 2 hours on Saturday. The app's CME prices arrive hours late, and it says how late.",
+    used: ['chart', 'gaps', 'settings'],
     related: ['cme-gap', 'late-data'],
   },
   approx: {
     hint: 'About. This price was converted from another market.',
     more: 'Plans are made in prices of the perpetual, gaps in prices of the CME. On a spot chart both are moved by the present difference between the markets.',
-    used: ['chart', 'plans', 'gaps'],
+    used: ['chart', 'plans', 'gaps', 'bybit'],
     related: ['price-difference'],
   },
   'price-difference': {
@@ -136,17 +146,17 @@ const PRICE_AND_CHART = group('Price and chart', {
   swing: {
     hint: 'A high or low where price turned by enough to count.',
     more: 'The wave counts are built from these points. The newest one can still move.',
-    used: ['chart'],
+    used: ['chart', 'settings'],
     related: ['wave-count'],
   },
   'log-scale': {
     hint: 'Equal distances mean equal percentages.',
     more: 'Useful over many years: a move from 1,000 to 2,000 looks as big as one from 50,000 to 100,000.',
-    used: ['chart', 'road-maps'],
+    used: ['chart', 'road-maps', 'settings'],
   },
   layers: {
     hint: 'What is drawn on the chart. Switch each one on or off.',
-    more: 'Your own stop and liquidation have their own switch.',
+    more: 'Your own position, with its stop and liquidation, has a switch of its own.',
     used: ['chart'],
     related: ['your-stop', 'your-liquidation'],
   },
@@ -170,7 +180,7 @@ const PRICE_AND_CHART = group('Price and chart', {
   stale: {
     hint: 'The source has not sent a new price for longer than normal.',
     more: 'What you see may be old. Check the price at your exchange before you act.',
-    used: ['chart', 'plans'],
+    used: ['chart', 'plans', 'bybit'],
     related: ['late-data'],
   },
   'late-data': {
@@ -180,7 +190,7 @@ const PRICE_AND_CHART = group('Price and chart', {
     related: ['cme', 'stale'],
   },
   times: {
-    hint: 'Clock times are your local time. A day on the daily chart starts at 00:00 UTC.',
+    hint: 'Clock times are your local time, unless UTC stands beside them. A day on the daily chart starts at 00:00 UTC.',
     used: EVERYWHERE,
   },
   view: {
@@ -194,7 +204,7 @@ const WAVE_COUNTS = group('Wave counts', {
   'wave-count': {
     hint: 'A way to read the chart: it splits the moves into numbered waves.',
     more: 'The method is called Elliott waves. It says that moves come in fives and corrections in threes. Many readings fit the same chart, so the app ranks several. It is a map, not a forecast.',
-    used: ['chart', 'counts'],
+    used: ['counts', 'chart', 'settings', 'road-maps', 'plans'],
     related: ['main-count', 'impulse', 'zigzag', 'wave-number'],
   },
   'whole-count': {
@@ -212,37 +222,37 @@ const WAVE_COUNTS = group('Wave counts', {
   impulse: {
     hint: 'A move in five waves: three with the direction, two against it.',
     more: 'Three rules must hold: wave 2 does not go past the start, wave 3 is not the shortest of 1, 3 and 5, wave 4 does not enter the area of wave 1.',
-    used: ['counts'],
+    used: ['counts', 'chart'],
     related: ['diagonal', 'wave-number'],
   },
   zigzag: {
     hint: 'A sharp correction in three waves, named A, B and C.',
     more: 'It moves against the larger trend.',
-    used: ['counts'],
+    used: ['counts', 'chart'],
     related: ['flat', 'impulse'],
   },
   flat: {
     hint: 'A sideways correction in three waves, named A, B and C.',
     more: 'Wave B takes back most of wave A, or more.',
-    used: ['counts'],
+    used: ['counts', 'chart', 'settings'],
     related: ['zigzag'],
   },
   triangle: {
     hint: 'Five swings that get smaller, named A to E.',
     more: 'Often the pause before the last move of a trend.',
-    used: ['counts', 'plans'],
+    used: ['counts', 'chart', 'plans', 'settings', 'backtests'],
     related: ['setup'],
   },
   diagonal: {
     hint: 'A five-wave move whose waves overlap, like a wedge.',
-    more: 'It can stand at the start or at the end of a larger move.',
-    used: ['counts'],
+    more: 'It can stand at the start or at the end of a larger move. The app looks for this pattern only if an admin has switched it on.',
+    used: ['counts', 'chart', 'settings'],
     related: ['impulse'],
   },
   combination: {
     hint: 'Two or three corrections in a row.',
-    more: 'It mostly moves sideways and takes time.',
-    used: ['counts'],
+    more: 'It mostly moves sideways and takes time. The app looks for this pattern only if an admin has switched it on.',
+    used: ['counts', 'chart', 'settings'],
     related: ['zigzag', 'flat'],
   },
   'wave-number': {
@@ -254,31 +264,31 @@ const WAVE_COUNTS = group('Wave counts', {
   degree: {
     hint: 'How large the wave is, from Cycle (years) down to Minuette (hours).',
     more: 'A large wave is made of smaller ones.',
-    used: ['counts'],
+    used: ['counts', 'settings', 'plans'],
     related: ['wave-number', 'count-tree'],
   },
   ranking: {
     hint: 'Compares the counts with each other. It is not the chance that a count comes true.',
-    more: 'All counts of one candle length share 100%. So 35% means: ranked clearly before the others. It does not mean that it works 35 times out of 100.',
-    used: ['chart', 'counts', 'plans', 'road-maps'],
+    more: 'All counts of one candle length share 100%. The app keeps up to 20 counts, so an average one has about 5%. So 15% means: ranked clearly before the others. It does not mean that it works 15 times out of 100.',
+    used: ['chart', 'counts', 'plans', 'road-maps', 'settings', 'backtests'],
     related: ['main-count', 'calibrated', 'score'],
   },
   calibrated: {
     hint: 'How often counts with a similar share of the ranking reached their first target before they became invalid.',
     more: 'It comes from replaying the past, with the number of cases beside it. Some figures count past plans instead: target before stop. The past need not repeat. Few cases mean little.',
-    used: ['counts', 'plans'],
+    used: ['counts', 'plans', 'road-maps', 'backtests'],
     related: ['cases', 'ranking', 'fit'],
   },
   invalid: {
-    hint: 'If price trades past this level, the count is wrong and the app drops it.',
-    more: 'The app then marks the count Invalidated or Superseded. It is not a stop. Your own stop is a separate line. A count can also lose its rank before it is invalid.',
-    used: ['chart', 'counts'],
+    hint: 'If price goes past this level, the count is wrong and the app drops it.',
+    more: 'For some counts touching the level is enough, or a candle must close past it: the count’s details say which. The app then marks the count Invalidated or Superseded. It is not a stop. Your own stop is a separate line. A count can also lose its rank before it is invalid.',
+    used: ['chart', 'counts', 'plans', 'settings', 'backtests'],
     related: ['stop', 'count-status'],
   },
   target: {
     hint: 'A price area where this wave could end, if the count is right.',
     more: 'It comes from the length of earlier waves. Price can turn before it or run past it.',
-    used: ['chart', 'counts', 'plans'],
+    used: ['chart', 'counts', 'plans', 'road-maps', 'backtests', 'settings'],
     related: ['target-basis', 'target-strength', 'target-passed'],
   },
   'target-passed': {
@@ -306,7 +316,7 @@ const WAVE_COUNTS = group('Wave counts', {
   score: {
     hint: 'How well the count fits the usual shape of such a pattern, from 0 to 1.',
     more: 'It measures the fit to the rules, not success.',
-    used: ['counts'],
+    used: ['counts', 'backtests'],
     related: ['ranking'],
   },
   'different-ways': {
@@ -343,13 +353,13 @@ const GAPS = group('Gaps', {
   'cme-gap': {
     hint: 'The CME paused and went on at another price. The area in between was skipped.',
     more: 'Some traders expect price to come back and fill it. It does not have to. "How often they fill" shows what happened to earlier gaps.',
-    used: ['chart', 'gaps'],
+    used: ['gaps', 'chart', 'counts', 'settings', 'road-maps'],
     related: ['filled', 'fill-rate', 'cme'],
   },
   'fair-value-gap': {
     hint: 'Price moved so fast that three candles left an area between them.',
-    more: 'Traders watch such areas as possible places to pause. They appear on every market, not only on the CME.',
-    used: ['chart', 'gaps'],
+    more: 'Traders watch such areas as possible places to pause. They can appear on any market; the app marks them on Bitcoin only.',
+    used: ['gaps', 'chart', 'counts', 'settings'],
     related: ['cme-gap'],
   },
   'fills-at': {
@@ -361,13 +371,13 @@ const GAPS = group('Gaps', {
   filled: {
     hint: 'How much of the gap price has already covered.',
     more: '0% means open, 100% means closed.',
-    used: ['chart', 'gaps'],
+    used: ['gaps', 'chart'],
     related: ['fills-at'],
   },
   away: {
     hint: 'How far price has to move to reach this level.',
     more: '↑ means the level is above the price, ↓ below.',
-    used: ['chart', 'gaps', 'counts'],
+    used: ['gaps', 'chart', 'counts'],
     related: ['price-now'],
   },
   'gap-age': { hint: 'Time since the gap appeared.', used: ['gaps'] },
@@ -391,7 +401,7 @@ const GAPS = group('Gaps', {
   },
   'furthest-away': {
     hint: 'How far price moved away before it came back, or so far if the gap is still open.',
-    more: 'Shows how long and how deep one would have had to wait.',
+    more: 'Shows how far price went the other way in the meantime.',
     used: ['gaps'],
     related: ['filled'],
   },
@@ -401,7 +411,7 @@ const PLANS_AND_MONEY = group('Plans and money', {
   plan: {
     hint: 'An example of how a count could be traded: entry, stop, targets and size.',
     more: 'The app never places orders. A plan is a calculation from your settings. Whether you use it is your decision.',
-    used: ['plans'],
+    used: ['plans', 'chart', 'settings', 'backtests'],
     related: ['setup', 'entry', 'stop', 'size'],
   },
   'plan-status': {
@@ -412,37 +422,37 @@ const PLANS_AND_MONEY = group('Plans and money', {
   },
   setup: {
     hint: 'The place in the wave count from which the plan starts, for example wave 3 after wave 2.',
-    used: ['plans'],
+    used: ['plans', 'backtests'],
     related: ['plan', 'wave-number'],
   },
   'long-short': {
     hint: 'Long earns when price rises, short earns when price falls.',
     more: 'Without a stop, either can lose all the money set aside for the trade. With cross margin, or when margin is added automatically, it can lose more of your account.',
-    used: ['plans', 'bybit'],
+    used: ['plans', 'chart', 'bybit', 'backtests'],
     related: ['stop'],
   },
   entry: {
     hint: 'The price at which the trade would start.',
     more: 'A limit order waits at this price. A stop order starts the trade when price breaks the level.',
-    used: ['chart', 'plans'],
+    used: ['plans', 'chart', 'settings', 'backtests'],
     related: ['stop', 'your-entry'],
   },
   stop: {
     hint: 'The price at which the loss is taken. The size is set so that you lose the planned amount there.',
     more: 'In a fast market the real price can be worse than the stop.',
-    used: ['chart', 'plans'],
+    used: ['plans', 'chart', 'settings', 'backtests'],
     related: ['planned-risk', 'liquidation', 'your-stop', 'invalid'],
   },
   liquidation: {
     hint: 'The price at which the exchange closes the trade and keeps the margin.',
     more: 'It must be further away than the stop. Every plan is checked for that. The figure is an estimate; the exchange shows the exact one.',
-    used: ['chart', 'plans', 'bybit'],
+    used: ['plans', 'chart', 'bybit', 'settings'],
     related: ['leverage', 'stop', 'your-liquidation'],
   },
   leverage: {
     hint: 'How many times larger the position is than the money set aside for it.',
     more: 'More leverage brings the liquidation closer. It does not change the planned risk, because the size is set by the stop.',
-    used: ['plans', 'bybit'],
+    used: ['plans', 'bybit', 'settings'],
     related: ['margin', 'liquidation'],
   },
   'mark-price': {
@@ -452,24 +462,24 @@ const PLANS_AND_MONEY = group('Plans and money', {
   },
   unrealised: {
     hint: 'What the open position has gained or lost at the mark price, before fees. It changes until you close it.',
-    used: ['bybit'],
+    used: ['bybit', 'chart'],
     related: ['mark-price'],
   },
   margin: {
     hint: 'The money the exchange sets aside for this trade.',
-    used: ['plans', 'bybit'],
+    used: ['plans', 'bybit', 'settings'],
     related: ['isolated-margin', 'leverage'],
   },
   'isolated-margin': {
     hint: 'Only the money set aside for this trade can be lost.',
     more: 'With cross margin the whole account backs the trade, so a loss can take more. Plans assume isolated margin.',
-    used: ['plans', 'bybit'],
+    used: ['plans', 'bybit', 'chart', 'settings'],
     related: ['margin', 'auto-add-margin'],
   },
   'auto-add-margin': {
     hint: 'Bybit adds money from your balance when the trade goes against you.',
     more: 'This moves the liquidation away, but it puts more of your money at risk.',
-    used: ['plans', 'bybit'],
+    used: ['bybit', 'plans', 'chart'],
     related: ['isolated-margin'],
   },
   size: {
@@ -486,25 +496,25 @@ const PLANS_AND_MONEY = group('Plans and money', {
   'planned-risk': {
     hint: 'What you lose if the stop is hit, with fees and slippage. Funding is not included.',
     more: 'You set the share of your account in Settings › Risk.',
-    used: ['plans'],
+    used: ['plans', 'settings'],
     related: ['at-risk', 'size', 'fees'],
   },
   'at-risk': {
     hint: 'What your open position loses if its stop is hit.',
     more: 'Any part without a stop is counted up to the liquidation. With cross margin or auto-add margin there is no fixed limit, and the app says so.',
-    used: ['plans', 'bybit'],
+    used: ['plans', 'chart', 'bybit'],
     related: ['planned-risk', 'your-stop'],
   },
   'reward-to-risk': {
     hint: 'How much target 1 brings for each dollar at risk, after fees and slippage. Funding is not included.',
     more: '"2.0 to 1" means: two dollars to win for one to lose. It does not say how often it works.',
-    used: ['plans'],
+    used: ['plans', 'settings'],
     related: ['r', 'target'],
   },
   r: {
     hint: 'A result measured in planned risks. 2 times the risk on a $100 risk is $200.',
     more: 'It makes trades of different size comparable. Traders write 2R.',
-    used: ['plans', 'backtests'],
+    used: ['backtests', 'plans'],
     related: ['planned-risk', 'reward-to-risk'],
   },
   ruler: {
@@ -516,62 +526,63 @@ const PLANS_AND_MONEY = group('Plans and money', {
   funding: {
     hint: 'A payment between long and short traders, usually every eight hours.',
     more: 'It can cost or earn. The plan estimates it for the expected holding time.',
-    used: ['plans'],
+    used: ['plans', 'settings'],
     related: ['perpetual', 'fees'],
   },
   fees: {
     hint: 'What the exchange takes, and the small loss from a worse price.',
     more: 'Both are already part of the planned risk.',
-    used: ['plans', 'settings'],
+    used: ['plans', 'settings', 'bybit', 'backtests'],
     related: ['planned-risk'],
   },
   equity: {
     hint: 'The money in your account, open results included.',
     more: 'You type it in, or it comes from Bybit. Plans are sized from it.',
-    used: ['plans', 'bybit', 'settings'],
+    used: ['settings', 'plans', 'bybit', 'backtests'],
     related: ['size', 'planned-risk'],
   },
   'portfolio-guard': {
     hint: 'Adds up the risk of your armed and taken plans and your open positions, and warns above your limit.',
+    more: 'A position matched with a plan is counted once.',
     used: ['plans', 'settings'],
     related: ['at-risk', 'plan-status'],
   },
   'against-trend': {
     hint: 'The next longer candles point the other way.',
     more: 'Such trades go against the stronger side. Many traders leave them out or trade them smaller.',
-    used: ['plans'],
+    used: ['plans', 'settings'],
     related: ['different-ways'],
   },
   expires: {
     hint: 'After this time the plan is no longer offered, because the reason for it has aged.',
-    used: ['plans'],
+    used: ['plans', 'settings'],
     related: ['plan-status'],
   },
   'your-size': {
     hint: 'How much your open position holds, read from Bybit.',
-    used: ['bybit'],
+    used: ['bybit', 'chart', 'plans'],
     related: ['size', 'your-entry'],
   },
   'your-entry': {
     hint: 'The average price of your open position, read from Bybit.',
-    used: ['chart', 'plans', 'bybit'],
+    used: ['bybit', 'chart', 'plans'],
     related: ['entry'],
   },
   'your-stop': {
     hint: 'The stop order that is really at Bybit now.',
     more: "It can differ from the plan's stop. The app can read it, not change it.",
-    used: ['chart', 'plans', 'bybit'],
+    used: ['bybit', 'chart', 'plans'],
     related: ['stop', 'at-risk'],
   },
   'your-take-profit': {
     hint: 'Your order at Bybit that closes the trade, or part of it, in profit.',
-    used: ['chart', 'bybit'],
+    used: ['bybit', 'chart'],
     related: ['target'],
   },
   'your-liquidation': {
     hint: 'The price at which Bybit would close your position.',
     more: 'With cross margin it moves with your whole account, so it is an estimate.',
-    used: ['chart', 'plans', 'bybit'],
+    used: ['bybit', 'chart', 'plans'],
     related: ['liquidation', 'isolated-margin'],
   },
 })
@@ -580,7 +591,7 @@ const CONTEXT = group('Market mood, releases, news and trend', {
   'market-cap': {
     hint: 'What all coins are worth together, as one source counts it. Samples, not traded prices.',
     more: 'Without Bitcoin takes Bitcoin’s share out of the total. The source can be wrong: a sample whose total jumps while Bitcoin and ether stand still is left out.',
-    used: ['chart'],
+    used: ['market-cap', 'chart'],
   },
   'market-mood': {
     hint: 'Two readings of how other traders are placed. Context, not a signal.',
@@ -607,24 +618,28 @@ const CONTEXT = group('Market mood, releases, news and trend', {
   release: {
     hint: 'A planned publication that can move all markets within seconds.',
     more: 'The app marks three: the inflation figures (CPI), the jobs report and the decisions of the US central bank (Fed).',
-    used: ['chart', 'plans'],
+    used: ['chart', 'plans', 'settings'],
     related: ['cpi', 'jobs', 'fed'],
   },
   cpi: {
     hint: 'Monthly figure for consumer prices in the US.',
-    used: ['chart'],
+    used: ['chart', 'settings'],
     related: ['release'],
   },
-  jobs: { hint: 'Monthly figure for new jobs in the US.', used: ['chart'], related: ['release'] },
+  jobs: {
+    hint: 'Monthly figure for new jobs in the US.',
+    used: ['chart', 'settings'],
+    related: ['release'],
+  },
   fed: {
     hint: 'The US central bank says where it sets its interest rate.',
-    used: ['chart'],
+    used: ['chart', 'settings'],
     related: ['release'],
   },
   'news-mark': {
     hint: 'Headlines the app received at this time. The number says how many.',
     more: 'A headline beside a move does not prove that it caused the move. Press to read them.',
-    used: ['chart', 'news'],
+    used: ['news', 'chart', 'settings'],
     related: ['received'],
   },
   received: {
@@ -673,13 +688,13 @@ const CONTEXT = group('Market mood, releases, news and trend', {
   'trend-filter': {
     hint: 'Says whether Bitcoin is above its closes of earlier weeks and months. It is meant to limit losses, not to find trades.',
     more: 'Once a day it compares the last close with four earlier ones. When most are lower, the trend is up. It does not change your counts or plans.',
-    used: ['chart', 'plans'],
+    used: ['chart', 'plans', 'settings'],
     related: ['size-limit'],
   },
   'size-limit': {
     hint: 'The largest long position this filter would allow, as a share of your account without leverage.',
     more: 'It gets smaller when price swings a lot.',
-    used: ['chart', 'plans'],
+    used: ['chart', 'plans', 'settings'],
     related: ['trend-filter'],
   },
 })
@@ -688,18 +703,18 @@ const APP = group('Road maps, backtests and the app', {
   'road-map': {
     hint: 'Your own idea of the next months, in stages. The app follows it and tells you what happens.',
     more: "It is your view, not the app's. The app checks your levels. Where you typed no cancel level, it can take one from the stage before.",
-    used: ['chart', 'road-maps'],
+    used: ['road-maps', 'chart', 'settings'],
     related: ['stage', 'road-map-cancel'],
   },
   stage: {
     hint: 'One step of your road map: a direction and a price area.',
-    used: ['chart', 'road-maps'],
+    used: ['road-maps', 'chart', 'settings'],
     related: ['road-map'],
   },
   'road-map-cancel': {
     hint: 'If price goes past this level, your idea no longer holds.',
     more: 'A level you typed wins. Without one, the app can take it from the stage before.',
-    used: ['chart', 'road-maps'],
+    used: ['road-maps', 'chart'],
     related: ['road-map'],
   },
   backtest: {
@@ -745,7 +760,7 @@ const APP = group('Road maps, backtests and the app', {
   cases: {
     hint: 'How many trades or counts a figure rests on.',
     more: 'Below 30 the backtest report writes "few": such a figure can be luck.',
-    used: ['backtests', 'counts', 'gaps'],
+    used: ['backtests', 'counts', 'gaps', 'plans', 'road-maps'],
     related: ['calibrated', 'won'],
   },
   fit: {

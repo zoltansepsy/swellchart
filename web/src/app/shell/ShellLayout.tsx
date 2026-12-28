@@ -9,6 +9,7 @@ import { NavRail, TabBar } from '@/app/shell/ScreenNav'
 import { ShellHeader } from '@/app/shell/ShellHeader'
 import { SidePanel } from '@/app/shell/SidePanel'
 import { CommandPaletteHost } from '@/components/CommandPaletteHost'
+import { HelpHost } from '@/components/HelpHost'
 import { CopilotDrawer } from '@/features/copilot/CopilotDrawer'
 import { ConnectedStaleBanner } from '@/features/live/StaleDataBanner'
 import { MatchDialogHost } from '@/features/matches/MatchDialogHost'
@@ -88,6 +89,7 @@ export function ShellLayout({ layout }: { layout: Layout }) {
       {mode === 'phone' && <DetailSheet />}
       {mode === 'phone' && <MarketSheet />}
       <CommandPaletteHost />
+      <HelpHost />
       <MatchDialogHost />
     </div>
   )

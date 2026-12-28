@@ -1,6 +1,6 @@
 import { Layers } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { useLocation, useSearchParams } from 'react-router'
+import { useLocation, useNavigationType, useSearchParams } from 'react-router'
 
 import { useLayout } from '@/app/layout'
 import { EmptyState } from '@/components/EmptyState'
@@ -62,10 +62,12 @@ export function GapStatsTab() {
 
   // A link that arrives while the tab is open (the inspector's "Fill statistics") applies too:
   // state is adjusted during render when the navigation changes, as React recommends.
-  const { key: navigation, search } = useLocation()
+  // Back, forward and the help panel's own history entry are no new link: the choices stay.
+  const { key: navigation, search, state } = useLocation()
+  const back = useNavigationType() === 'POP'
   const [seen, setSeen] = useState(navigation)
-  if (seen !== navigation) {
-    setSeen(navigation)
+  if (seen !== navigation) setSeen(navigation)
+  if (seen !== navigation && !back && !(state as { help?: boolean } | null)?.help) {
     const p = new URLSearchParams(search)
     const m = p.get('market')
     if (m) {

@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { ChartLine, Check } from 'lucide-react'
+import { useCommandState } from 'cmdk'
+import { ChartLine, Check, CircleHelp } from 'lucide-react'
 import { useNavigate } from 'react-router'
 
 import { useScreens } from '@/app/useScreens'
@@ -14,7 +15,8 @@ import {
 } from '@/components/ui/command'
 import { PALETTE_PLACEHOLDER } from '@/components/palettePlaceholder'
 import { paletteFilter } from '@/features/copilot/ask'
-import { label as termLabel } from '@/features/help/terms'
+import { ALIASES, KEYS, termName } from '@/features/help/search'
+import { label as termLabel, type TermKey } from '@/features/help/terms'
 import { AskItem } from '@/features/copilot/AskItem'
 import { selectGap, useGapList } from '@/features/gaps/api'
 import { formatGapDate, marketLabel, decimalsFor } from '@/features/gaps/format'
@@ -39,10 +41,37 @@ interface Props {
   onSearch: (search: string) => void
   /** The question went to the copilot, whose field takes the focus. */
   onAsk: () => void
+  /** The help panel is wanted, at a word or at its start. */
+  onHelp: (term: TermKey | null) => void
+}
+
+/** The words of the help panel, listed only once something is typed: there are many. */
+function HelpItems({ onSelect }: { onSelect: (term: TermKey | null) => void }) {
+  const searching = useCommandState((s) => s.search.trim() !== '')
+  return (
+    <CommandGroup heading="Help">
+      <CommandItem onSelect={() => onSelect(null)}>
+        <CircleHelp aria-hidden />
+        Help
+        <CommandShortcut>?</CommandShortcut>
+      </CommandItem>
+      {searching &&
+        KEYS.map((key) => (
+          <CommandItem
+            key={key}
+            value={`Help: ${termName(key)}`}
+            keywords={[...(ALIASES[key] ?? [])]}
+            onSelect={() => onSelect(key)}
+          >
+            Help: {termName(key)}
+          </CommandItem>
+        ))}
+    </CommandGroup>
+  )
 }
 
 /** The palette's contents, inside the host's dialog. Loaded on first use, with cmdk. */
-export default function CommandPalette({ search, onSearch, onAsk }: Props) {
+export default function CommandPalette({ search, onSearch, onAsk, onHelp }: Props) {
   const open = useUi((s) => s.paletteOpen)
   const setOpen = useUi((s) => s.setPaletteOpen)
   const navigate = useNavigate()
@@ -184,6 +213,7 @@ export default function CommandPalette({ search, onSearch, onAsk }: Props) {
             {termLabel('market-cap')}
           </CommandItem>
         </CommandGroup>
+        <HelpItems onSelect={(term) => run(() => onHelp(term))} />
         <CommandGroup heading="Copilot">
           <AskItem
             onAsk={(question) => {
