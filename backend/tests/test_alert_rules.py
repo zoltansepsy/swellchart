@@ -727,6 +727,7 @@ _MARKET_ALERTS = {
     AlertType.ROAD_MAP_CANCELLED,
     AlertType.POSITION_NO_STOP,
     AlertType.POSITION_NEAR_LIQUIDATION,
+    AlertType.PRICE_MOVE,
 }
 
 

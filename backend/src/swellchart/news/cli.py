@@ -208,6 +208,7 @@ def _tree_forget(deps: NewsCliDeps, yes: bool) -> int:
     if not yes:
         return _usage("tree-forget deletes every Tree News item for good: add --yes")
     print(f"{deps.store().forget()} Tree News rows deleted, and its connection state")
+    print("Their text in stored alerts is removed too; messages already in Telegram chats stay.")
     print("While TREE_NEWS_ENABLED is on, the worker goes on storing new items.")
     return 0
 

@@ -51,7 +51,9 @@
       "news_regulation": false,
       "news_macro": false,
       "news_exchange": false,
-      "news_per_hour": 4
+      "news_per_hour": 4,
+      "news_tree": false,
+      "price_move": false
     },
     "display": {
       "show_minor_gaps": false,

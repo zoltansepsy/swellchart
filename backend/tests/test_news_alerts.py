@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -19,16 +20,21 @@ from swellchart.env import Env
 from swellchart.news.alerts import NewsAlertJob, brief_news
 from swellchart.news.model import FeedItem
 from swellchart.news.store import MemoryNewsStore
-from swellchart.news.text import LIMIT_REACHED, TOPIC_NAMES, brief_line
+from swellchart.news.text import LIMIT_REACHED, TOPIC_NAMES, brief_line, harmless
 from swellchart.worker.news_jobs import add_news_job
 from tests.alert_fakes import WEB, MemoryAlertStore
 from tests.conftest import ADMIN_ID, TRADER_ID
 from tests.news_fakes import NOW, item
+from tests.test_news_store import pushed
 
 CD, SEC, FED = NewsSource.COINDESK, NewsSource.SEC, NewsSource.FED
 MINUTE, HOUR = timedelta(minutes=1), timedelta(hours=1)
 ETF, HACK = "Bitcoin ETF inflows rise", "Exchange hack drains bitcoin"
 LISTING = "Kraken lists a new bitcoin pair"
+
+
+def _address(key: str) -> str:
+    return "https://example.com/" + key.replace(" ", "-")
 
 
 class World:
@@ -61,7 +67,10 @@ class World:
         """A read with these headlines, `after` the last one; the key is the title unless
         given."""
         self.now += after
-        self.read(source, *(item(keys or t, t, published=self.now) for t in titles))
+        self.read(
+            source,
+            *(item(keys or t, t, published=self.now, link=_address(keys or t)) for t in titles),
+        )
 
     def run(self) -> int:
         return NewsAlertJob(self.alerts, self.news, web_url=WEB, clock=lambda: self.now).run()
@@ -103,11 +112,11 @@ def test_the_message() -> None:
     [draft] = [r.draft for r in world.alerts.rows]
     assert draft.message == (
         "<b>News · ETFs</b>\n"
-        "Bitcoin ETF &lt;b&gt;&amp;amp;&lt;/b&gt; more\n"
+        "Bitcoin ETF &lt;b&gt;&amp;amp;&lt;/\u2060b&gt; more\n"
         "CoinDesk, received 12:05 UTC. Context, not a signal.\n"
         f'<a href="{WEB}/news">Open in Swellchart</a>'
     )
-    assert draft.summary == "ETFs: Bitcoin ETF <b>&amp;</b> more"
+    assert draft.summary == "ETFs: Bitcoin ETF <b>&amp;</\u2060b> more"
     assert (draft.link, draft.feeds, draft.event_id) == (f"{WEB}/news", (), None)
     assert TOPIC_NAMES.keys() == set(type(next(iter(TOPIC_NAMES))))
 
@@ -194,6 +203,19 @@ def test_an_alert_not_sent_within_ten_minutes_is_dropped() -> None:
     assert world.alerts.claim_due(queued + 11 * MINUTE, 10) == []
     [row] = world.alerts.rows
     assert (row.status, row.reason) == (AlertStatus.EXPIRED, AlertReason.TOO_OLD)
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ("Type /stop now", "Type /\u2060stop now"),
+        ("(/start)", "(/\u2060start)"),
+        ("#Bitcoin and $BTC up, $1INCH too", "#\u2060Bitcoin and $\u2060BTC up, $\u20601INCH too"),
+        ("$3.5 billion, $5M, and/or C# 9", "$3.5 billion, $5M, and/or C# 9"),
+    ],
+)
+def test_nothing_in_a_headline_can_be_tapped(text: str, shown: str) -> None:
+    assert harmless(text) == shown
 
 
 @pytest.mark.parametrize(
@@ -298,6 +320,65 @@ def test_one_members_error_does_not_stop_the_next_and_no_text_is_logged(
     assert world.run() == 1
     assert "failed: CheckViolation" in caplog.text
     assert "inflows" not in caplog.text
+
+
+def from_tree(world: World, title: str, link: str, *, after: timedelta = 5 * MINUTE) -> None:
+    world.now += after
+    world.news.save_pushed(
+        [
+            replace(
+                pushed(f"tree {len(world.news.stored)}", title),
+                link=link,
+                published_at=world.now,
+                received_at=world.now,
+            )
+        ]
+    )
+
+
+@pytest.mark.parametrize("tree_first", [False, True])
+@pytest.mark.parametrize(
+    ("title", "link"),
+    [
+        (f"BREAKING: {ETF.upper()}!", "https://elsewhere.test/story"),  # the same title
+        ("Another headline on a spot ETF", f"{_address(ETF)}?utm_source=x"),  # link
+    ],
+)
+def test_an_article_that_arrives_twice_is_one_alert(
+    tree_first: bool, title: str, link: str
+) -> None:
+    world = World(news_tree=True)
+    arrive: list[Callable[[], None]] = [
+        lambda: world.arrive(CD, ETF),
+        lambda: from_tree(world, title, link),
+    ]
+    first, second = reversed(arrive) if tree_first else arrive
+    first()
+    assert world.run() == 1
+    second()
+    assert world.run() == 0
+    # Both at once are one too.
+    both = World(news_tree=True)
+    arrive = [lambda: both.arrive(CD, ETF), lambda: from_tree(both, title, link, after=MINUTE)]
+    for one in reversed(arrive) if tree_first else arrive:
+        one()
+    assert both.run() == 1
+
+
+def test_the_same_title_a_day_later_is_told_again() -> None:
+    world = World(news_tree=True)
+    world.arrive(CD, ETF)
+    assert world.run() == 1
+    world.arrive(CD, after=24 * HOUR)
+    from_tree(world, ETF, "https://elsewhere.test/story")
+    assert world.run() == 1
+
+
+def test_a_tree_alert_at_the_limit_does_not_send_to_the_app() -> None:
+    world = World(news_tree=True, news_per_hour=1)
+    from_tree(world, "Spot ETF approved", "https://elsewhere.test/story")
+    assert world.run() == 1
+    assert LIMIT_REACHED not in world.texts()[0]
 
 
 def test_the_alert_job_needs_a_token() -> None:

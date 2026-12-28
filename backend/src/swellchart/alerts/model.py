@@ -21,6 +21,8 @@ MAX_ALERT_AGE = timedelta(hours=24)
 HELD_GRACE = timedelta(hours=1)
 # A headline that could not be sent this soon is dropped: it is no longer news.
 NEWS_MAX_AGE = timedelta(minutes=10)
+# A message about a sudden move is of use only just after it.
+MOVE_MAX_AGE = timedelta(minutes=10)
 DONE_GRACE = timedelta(minutes=30)  # how long a handled event's marker is kept
 PAUSE_MAX_AGE = timedelta(hours=6)  # an alert paused by a stale feed longer than this is dropped
 CLAIM_TIMEOUT = timedelta(minutes=2)  # a claim older than this was left by a crash
@@ -94,6 +96,16 @@ class AlertDraft:
     deliver_after: datetime
     held: bool  # waiting for the user's quiet hours to end
     payload: Mapping[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class SentMove:
+    """A stored message about a sudden move, for the limits."""
+
+    dedupe_key: str
+    created_at: datetime
+    size: float  # of the move it told of
+    status: AlertStatus
 
 
 @dataclass(frozen=True, slots=True)

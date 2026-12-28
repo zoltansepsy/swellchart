@@ -39,6 +39,7 @@ describe('alert labels', () => {
       'trend_filter',
       'release_heads_up',
       'news',
+      'price_move',
     ]
     for (const type of types) expect(alertTypeLabel(type)).toBeTruthy()
   })
@@ -85,6 +86,10 @@ describe('alert labels', () => {
     [{ status: 'expired', reason: 'outdated' }, 'Dropped: the feed changed again'],
     [{ status: 'expired', reason: 'too_old' }, 'Dropped: not sent within 24 hours'],
     [{ type: 'news', status: 'expired', reason: 'too_old' }, 'Dropped: not sent within 10 minutes'],
+    [
+      { type: 'price_move', status: 'expired', reason: 'too_old' },
+      'Dropped: not sent within 10 minutes',
+    ],
   ])('%o reads %s', (changes, text) => {
     expect(alertStatusText(item(changes), now)).toBe(text)
   })
