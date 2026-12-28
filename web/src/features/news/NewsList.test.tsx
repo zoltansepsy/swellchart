@@ -1,4 +1,4 @@
-import { focusManager } from '@tanstack/react-query'
+import { focusManager, onlineManager } from '@tanstack/react-query'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi, afterEach } from 'vitest'
@@ -19,6 +19,7 @@ afterEach(() => {
   vi.unstubAllEnvs()
   vi.useRealTimers()
   focusManager.setFocused(undefined)
+  onlineManager.setOnline(true)
 })
 
 function show(seed?: Parameters<typeof Providers>[0]['seed']) {
@@ -277,5 +278,37 @@ describe('News screen', () => {
     await act(() => vi.advanceTimersByTimeAsync(61_000))
     expect(await screen.findByText(/^Could not refresh\. Shown as read at /)).toBeInTheDocument()
     expect(screen.getAllByRole('listitem')).toHaveLength(5)
+  })
+
+  it('claims no connection once offline', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    fakeApi({})
+    show((c) =>
+      seedNews(c, newsPage({ fast_news: { state: 'connected', since: '2026-12-21T09:00:00Z' } })),
+    )
+    expect(screen.getByText(/connected\. Posts arrive/)).toBeInTheDocument()
+    act(() => onlineManager.setOnline(false))
+    await act(() => vi.advanceTimersByTimeAsync(61_000))
+    expect(screen.queryByText(/connected\. Posts arrive/)).toBeNull()
+    expect(screen.getByText(/^Could not refresh\. Shown as read at/)).toBeInTheDocument()
+  })
+
+  it.each([
+    ['not_in_use', 'Fast news is not in use, so its headlines are not collected.'],
+    ['never_connected', 'Fast news has not been connected yet.'],
+  ] as const)('says why a list of fast news alone is empty (%s)', (state, words) => {
+    const filter = { topic: null, source: 'tree' as const }
+    render(
+      <Providers
+        path="/news"
+        seed={(c) =>
+          seedNews(c, newsPage({ headlines: [], fast_news: { state, since: null } }), { filter })
+        }
+      >
+        <NewsScreen initialFilter={filter} />
+      </Providers>,
+    )
+    expect(screen.getByText(words, { exact: false })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Show all' })).toBeInTheDocument()
   })
 })

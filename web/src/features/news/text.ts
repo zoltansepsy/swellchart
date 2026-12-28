@@ -171,6 +171,13 @@ export function fastNewsNote(
   }
 }
 
+/** Why a list of the fast source alone can have nothing to do with a quiet day. */
+export function noFastNews(fast: NewsPage['fast_news']): string | null {
+  if (fast?.state === 'not_in_use')
+    return 'Fast news is not in use, so its headlines are not collected.'
+  return fast?.state === 'never_connected' ? 'Fast news has not been connected yet.' : null
+}
+
 /** The filters that are on, in words. */
 export function filtersOn({ topic, source, posts = 'all' }: NewsFilter): string[] {
   return [
