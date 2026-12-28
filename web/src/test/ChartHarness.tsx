@@ -22,9 +22,12 @@ export interface ChartStoryProps {
   feedStale?: boolean
   overlays?: ReactNode
   legendExtra?: readonly LegendSlot[]
+  /** No legend, as on a phone, whose rows stand around the chart. */
+  bare?: boolean
+  /** Fills its parent instead of the screen. */
+  fill?: boolean
   /** Forces the log scale on, over the stored setting. */
   log?: boolean
-  phoneNotes?: React.ComponentProps<typeof ChartView>['phoneNotes']
 }
 
 /** A full-height chart screen with a forming bar, for stories. */
@@ -37,8 +40,9 @@ export function ChartStory({
   feedStale = false,
   overlays,
   legendExtra,
+  bare = false,
+  fill = false,
   log = false,
-  phoneNotes,
 }: ChartStoryProps) {
   const panes = useUi((s) => s.panes)
   const logScale = useUi((s) => s.logScale)
@@ -63,7 +67,7 @@ export function ChartStory({
     return s
   })
   return (
-    <div className="h-dvh">
+    <div className={fill ? 'size-full' : 'h-dvh'}>
       <ChartView
         instrument={instrument}
         timeframe={timeframe}
@@ -74,7 +78,7 @@ export function ChartStory({
         feedStale={feedStale}
         overlays={overlays}
         legendExtra={legendExtra}
-        phoneNotes={phoneNotes}
+        bare={bare}
       />
     </div>
   )

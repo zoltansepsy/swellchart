@@ -75,7 +75,8 @@ export function ShellLayout({ layout }: { layout: Layout }) {
                   : 'right-2',
             )}
           >
-            <ConnectedStaleBanner />
+            {/* A phone's chart says it in its own rows. */}
+            {!(mode === 'phone' && onChart) && <ConnectedStaleBanner />}
           </div>
           {mode === 'tablet' && !fullscreen && <SidePanel />}
           {mode === 'desktop' && <Inspector />}

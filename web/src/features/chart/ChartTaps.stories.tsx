@@ -13,6 +13,7 @@ import { ScenarioLayer } from '@/features/scenarios/chart/ScenarioLayer'
 import { useUi } from '@/stores/ui'
 import { connected, position, seedAccount } from '@/test/accountFixtures'
 import { ChartStory } from '@/test/ChartHarness'
+import { PhoneChartStory } from '@/test/PhoneChartStory'
 import { candlesState, fixtureBars } from '@/test/candles'
 import { instruments, resetStores } from '@/test/fixtures'
 import { fixtureGap } from '@/test/gapFixtures'
@@ -74,14 +75,15 @@ function Probe({
 }
 
 /** What a tap opened, as on a phone: the details sheet of the selection. */
-function Opened() {
+/** `at`: where it covers nothing of the story. */
+function Opened({ at = 'top-0 right-1/3' }: { at?: string }) {
   const open = useUi((s) => s.detailSheetOpen)
   const selection = useUi((s) => s.selection)
   return (
     <button
       type="button"
       data-testid="opened"
-      className="fixed right-0 bottom-0 z-30 rounded-md border bg-popover px-2 py-1 text-xs"
+      className={`fixed z-30 rounded-md border bg-popover px-2 py-1 text-xs ${at}`}
       onClick={() => useUi.getState().setDetailSheetOpen(false)}
     >
       {open && selection ? `${selection.kind}:${selection.id}` : 'closed'}
@@ -129,7 +131,7 @@ function Hourly({ children }: { children: ReactNode }) {
         })
       }}
     >
-      <ChartStory
+      <PhoneChartStory
         instrument={PERP}
         timeframe="1h"
         candles={candlesState(hourly)}
@@ -143,7 +145,8 @@ function Hourly({ children }: { children: ReactNode }) {
 /** A time near the newest bar, inside every shape of these stories. */
 const recent = hourly.at(-10)!.time
 
-const aboveBand = gapBand(close * 1.006, close * 1.012, hourly.at(-40)!)
+// A phone's scale keeps the candles large: what is tapped here lies within its view.
+const aboveBand = gapBand(close * 1.0035, close * 1.0065, hourly.at(-40)!)
 const underEntry = gapBand(entry * 0.997, entry * 1.003, hourly.at(-40)!)
 
 function start(planShown: boolean, timeframe: '1h' | '1d' = '1h') {
@@ -161,6 +164,7 @@ function start(planShown: boolean, timeframe: '1h' | '1d' = '1h') {
 const meta = preview.meta({
   title: 'Chart/Taps',
   component: ChartView,
+  tags: ['phone-only'],
   parameters: { layout: 'fullscreen' },
 })
 
@@ -174,8 +178,8 @@ export const PlanAndGap = meta.story({
       <Probe
         data={{
           entry: { time: recent, price: entry },
-          gap: { time: recent, price: close * 1.009 },
-          empty: { time: recent, price: close * 1.02 },
+          gap: { time: recent, price: close * 1.005 },
+          empty: { time: recent, price: close * 0.979 },
         }}
       />
     </Hourly>
@@ -194,7 +198,8 @@ export const Stacked = meta.story({
         data={{
           entry: { time: recent, price: entry },
           stop: { time: recent, price: plan.stop.price.perp },
-          empty: { time: recent, price: close * 1.018 },
+          // Above the price: the stop's card lies over the chart under the plan's entry.
+          empty: { time: recent, price: close * 1.005 },
         }}
       />
     </Hourly>
@@ -214,7 +219,9 @@ export const Waves = meta.story({
   beforeEach: start(false, '1d'),
   render: () => (
     <Providers seed={(c) => seedLastClose(c, { instrument: PERP.key, tf: '1d', bars: daily })}>
+      {/* No legend, as on a phone, but not on the phone's scale: the label stays in its place. */}
       <ChartStory
+        bare
         instrument={PERP}
         timeframe="1d"
         candles={candlesState(daily)}
@@ -225,7 +232,7 @@ export const Waves = meta.story({
           </>
         }
       />
-      <Opened />
+      <Opened at="right-0 bottom-0" />
     </Providers>
   ),
 })

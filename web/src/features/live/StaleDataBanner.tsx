@@ -1,9 +1,7 @@
 import { AlertTriangle } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useLocation } from 'react-router'
+import { Link } from 'react-router'
 
-import { useAccount } from '@/features/account/queries'
-import { syncOutage } from '@/features/account/freshness'
 import { stampText } from '@/features/account/text'
 import {
   delayText,
@@ -11,6 +9,7 @@ import {
   staleInstruments,
   useInstruments,
 } from '@/features/instruments/instruments'
+import { useAccountOutage } from '@/features/live/useAccountOutage'
 import { formatClock } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useLive } from '@/stores/live'
@@ -86,21 +85,6 @@ export function StaleDataBanner({
 }
 
 const DISCONNECT_GRACE_MS = 10_000
-
-/**
- * The account's line, when it was read before and is not being read now. Judged at the time of the
- * server's answer, not by the page's clock: a tab that was asleep must not claim an outage. The
- * account screen says it itself.
- */
-function useAccountOutage(): StaleDataBannerProps['account'] {
-  const { data, dataUpdatedAt } = useAccount()
-  const { pathname } = useLocation()
-  const connection = data?.connection
-  if (!connection || pathname === '/account') return null
-  const at = data.as_of ? Date.parse(data.as_of) : dataUpdatedAt
-  if (!syncOutage(connection, at)) return null
-  return { readAt: connection.last_sync_at!, sizing: data.figures?.equity_source === 'bybit' }
-}
 
 /** The banner wired to the instruments list, the connection state and the Bybit account. */
 export function ConnectedStaleBanner({ className }: { className?: string }) {

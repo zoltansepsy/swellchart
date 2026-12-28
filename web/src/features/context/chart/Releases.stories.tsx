@@ -6,6 +6,7 @@ import { useUi } from '@/stores/ui'
 import { candlesState, fixtureBars } from '@/test/candles'
 import { ChartStory } from '@/test/ChartHarness'
 import { instruments, resetStores } from '@/test/fixtures'
+import { PhoneChartStory } from '@/test/PhoneChartStory'
 import { markedMarketContext } from '@/test/marketContextFixtures'
 import { Providers } from '@/test/Providers'
 import { dueSoonReleases } from '@/test/releaseFixtures'
@@ -17,7 +18,16 @@ const BARS = {
   '1d': fixtureBars({ count: 400, tf: '1d' }),
 }
 
-function Story({ timeframe, marked }: { timeframe: keyof typeof BARS; marked?: boolean }) {
+function Story({
+  timeframe,
+  marked,
+  phone = false,
+}: {
+  timeframe: keyof typeof BARS
+  marked?: boolean
+  phone?: boolean
+}) {
+  const chart = { timeframe, candles: candlesState(BARS[timeframe]), overlays: <ReleaseLayer /> }
   return (
     <Providers
       seed={(c) => {
@@ -25,12 +35,14 @@ function Story({ timeframe, marked }: { timeframe: keyof typeof BARS; marked?: b
         if (marked) c.setQueryData(queryKeys.marketContext, markedMarketContext)
       }}
     >
-      <ChartStory
-        timeframe={timeframe}
-        candles={candlesState(BARS[timeframe])}
-        overlays={<ReleaseLayer />}
-        legendExtra={[{ owner: 'context', node: <ContextChip instrument={instruments[0]!} /> }]}
-      />
+      {phone ? (
+        <PhoneChartStory {...chart} />
+      ) : (
+        <ChartStory
+          {...chart}
+          legendExtra={[{ owner: 'context', node: <ContextChip instrument={instruments[0]!} /> }]}
+        />
+      )}
     </Providers>
   )
 }
@@ -59,12 +71,14 @@ export const Daily = meta.story({
 })
 
 export const Phone = meta.story({
+  tags: ['phone-only'],
   beforeEach: setup('1h', 'phone'),
-  render: () => <Story timeframe="1h" />,
+  render: () => <Story timeframe="1h" phone />,
 })
 
-/** The readings that are not normal, before the release, in the legend. */
+/** The readings that are not normal, in the phone's warnings row. */
 export const PhoneWithReadings = meta.story({
+  tags: ['phone-only'],
   beforeEach: setup('1h', 'phone'),
-  render: () => <Story timeframe="1h" marked />,
+  render: () => <Story timeframe="1h" marked phone />,
 })

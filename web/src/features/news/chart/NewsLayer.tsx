@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 
+import { useLayout } from '@/app/layout'
 import { CLICK_ORDER, useClickTarget } from '@/features/chart/clickTarget'
-import { ABOVE_RELEASES } from '@/features/chart/overlays/bottomBand'
+import { ABOVE_RELEASES, NEWS_ROW } from '@/features/chart/overlays/bottomBand'
 import {
   useChart,
   useCloseOnPan,
@@ -33,25 +34,33 @@ interface Open {
 function NewsOverlay({ timeframe }: { timeframe: MarksTimeframe }) {
   const { chart, controller } = useChart()
   const { data } = useNewsMarks(timeframe)
+  const phone = useLayout().mode === 'phone'
   const primitive = useSeriesPrimitive(
     useMemo(() => new NewsPrimitive(controller, timeframe), [controller, timeframe]),
   )
   useEffect(() => {
-    const stop = primitive.listen((groups) =>
+    const x = (bar: number) => controller.logicalToX(bar as Logical)
+    const stop = primitive.listen((groups) => {
       controller.labels.setSpots(
         'news',
-        newsSpots(groups, {
-          x: (bar) => controller.logicalToX(bar as Logical),
-          size: () => chart.paneSize(0),
-        }),
-      ),
-    )
+        newsSpots(groups, { x, size: () => chart.paneSize(0), phone }),
+      )
+      controller.setBottomRow('news', () => {
+        const width = chart.timeScale().width()
+        const seen = groups.some((group) => {
+          const at = x(group.bar)
+          return at !== null && at >= 0 && at <= width
+        })
+        return seen ? NEWS_ROW : 0
+      })
+    })
     primitive.setMarks(data?.marks ?? [])
     return () => {
       stop()
       controller.labels.setSpots('news', [])
+      controller.setBottomRow('news', null)
     }
-  }, [primitive, data, controller, chart])
+  }, [primitive, data, controller, chart, phone])
   useSummaryLine('news', data ? newsSummary(data) : null)
 
   const [open, setOpen] = useState<Open | null>(null)

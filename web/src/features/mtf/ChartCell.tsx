@@ -1,7 +1,6 @@
 import { type ReactNode } from 'react'
 
 import { ChartView } from '@/features/chart/ChartView'
-import { NoteLines } from '@/features/chart/PhoneNotes'
 import type { CandlesState } from '@/features/chart/useCandles'
 import { CellBadges } from '@/features/mtf/CellBadges'
 import { CellSummaryLine } from '@/features/mtf/CellSummaryLine'
@@ -11,7 +10,6 @@ import { ReplayFollow } from '@/features/mtf/replay/ReplayFollow'
 import { replayLabel } from '@/features/mtf/replay/text'
 import { useReplayCandles } from '@/features/mtf/replay/useReplayCandles'
 import type { CellCounts } from '@/features/mtf/summary'
-import { countTitle } from '@/features/scenarios/format'
 import { createLiveTailStore, type LiveTailStore } from '@/features/prices/liveTail'
 import { liveSourceFor } from '@/features/prices/sources'
 import { useLiveCandles, type LiveStatus } from '@/features/prices/useLiveCandles'
@@ -42,6 +40,8 @@ interface ChartCellViewProps {
   /** Replay: the time and the step timeframe the label names. */
   replay: { time: number; stepTf: Timeframe } | null
   onMakeMain?: () => void
+  /** A phone's replay: the rows around it say what the legend does. */
+  rows?: ReactNode
 }
 
 /** One chart of the grid (or the replayed single chart): the chart, counts, links, badges. Props only. */
@@ -59,6 +59,7 @@ export function ChartCellView({
   syncId,
   replay,
   onMakeMain,
+  rows,
 }: ChartCellViewProps) {
   const badges: ReactNode = (
     <CellBadges
@@ -80,21 +81,17 @@ export function ChartCellView({
       quiet={!main}
       feedStale={feedStale}
       replay={replay ? { label: replayLabel(replay.time, replay.stepTf) } : undefined}
-      phoneNotes={(warnings, reading, button) => (
-        <NoteLines
-          count={!reading && counts?.highlighted ? countTitle(counts.highlighted) : null}
-          warnings={warnings}
-          button={button}
-        />
-      )}
       legendExtra={[{ owner: 'cell', node: badges }]}
+      bare={rows !== undefined}
       overlays={
         <>
+          {rows}
           {counts && (
             <ScenarioLayer
               shown={counts.shown}
               highlighted={counts.highlighted}
               total={counts.total}
+              hidePassed={rows !== undefined}
             />
           )}
           {syncId && <CrosshairSyncLink id={syncId} />}
@@ -117,6 +114,7 @@ interface ChartCellProps {
   analysed: boolean
   syncId: string | null
   onMakeMain?: () => void
+  rows?: ReactNode
 }
 
 /** A grid cell's data: its own candles (cut at the replay time) and stream, then `ChartCellView`. */

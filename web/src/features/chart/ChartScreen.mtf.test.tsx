@@ -34,6 +34,7 @@ vi.mock('@/features/chart/ChartView', () => ({
     </div>
   ),
 }))
+vi.mock('@/features/chart/bar/PhoneRows', () => ({ PhoneRows: () => null }))
 vi.mock('@/features/context/chart/ReleaseLayer', () => ({ ReleaseLayer: () => null }))
 vi.mock('@/features/news/chart/NewsLayer', () => ({ NewsLayer: () => null }))
 vi.mock('@/features/gaps/chart/ChartMarketOverlays', () => ({ ChartMarketOverlays: () => null }))

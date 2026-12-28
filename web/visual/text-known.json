@@ -381,22 +381,13 @@
   "chart-dense--corrections@1920 R3: «−0.55%»": 2,
 
   "chart-dense--corrections@360 R3: «3»": 1,
-  "chart-dense--corrections@360 R3: «87,319.78»": 1,
-  "chart-dense--corrections@360 R3: «−0.55%»": 1,
 
   "chart-dense--corrections@390 R2: «Dec»": 1,
   "chart-dense--corrections@390 R3: «3»": 1,
-  "chart-dense--corrections@390 R3: «87,319.78»": 1,
-  "chart-dense--corrections@390 R3: «−0.55%»": 1,
 
-  "chart-dense--corrections@390-zoomed-in R2: «1K»": 1,
   "chart-dense--corrections@390-zoomed-in R3: «3»": 1,
-  "chart-dense--corrections@390-zoomed-in R3: «87,319.78»": 1,
-  "chart-dense--corrections@390-zoomed-in R3: «−0.55%»": 1,
 
   "chart-dense--corrections@390-zoomed-out R3: «3»": 1,
-  "chart-dense--corrections@390-zoomed-out R3: «87,319.78»": 1,
-  "chart-dense--corrections@390-zoomed-out R3: «−0.55%»": 1,
 
   "chart-dense--corrections@768 R2: «Nov»": 1,
   "chart-dense--corrections@768 R3: «10%»": 1,
@@ -485,23 +476,14 @@
   "chart-dense--everything@1920 R3: «7%»": 1,
   "chart-dense--everything@1920 R3: «87,319.78»": 1,
 
-  "chart-dense--everything@360 R3: «+0.56%»": 1,
   "chart-dense--everything@360 R3: «3»": 1,
-  "chart-dense--everything@360 R3: «87,319.78»": 1,
 
   "chart-dense--everything@390 R2: «Dec»": 1,
-  "chart-dense--everything@390 R3: «+0.56%»": 1,
   "chart-dense--everything@390 R3: «3»": 1,
-  "chart-dense--everything@390 R3: «87,319.78»": 1,
 
-  "chart-dense--everything@390-zoomed-in R2: «1K»": 1,
-  "chart-dense--everything@390-zoomed-in R3: «+0.56%»": 1,
   "chart-dense--everything@390-zoomed-in R3: «3»": 1,
-  "chart-dense--everything@390-zoomed-in R3: «87,319.78»": 1,
 
-  "chart-dense--everything@390-zoomed-out R3: «+0.56%»": 1,
   "chart-dense--everything@390-zoomed-out R3: «3»": 1,
-  "chart-dense--everything@390-zoomed-out R3: «87,319.78»": 1,
 
   "chart-dense--everything@768 R2: «Nov»": 1,
   "chart-dense--everything@768 R3: «+0.56%»": 2,
@@ -590,23 +572,14 @@
   "chart-dense--far-levels@1920 R3: «7%»": 1,
   "chart-dense--far-levels@1920 R3: «87,319.78»": 1,
 
-  "chart-dense--far-levels@360 R3: «+0.56%»": 1,
   "chart-dense--far-levels@360 R3: «3»": 1,
-  "chart-dense--far-levels@360 R3: «87,319.78»": 1,
 
   "chart-dense--far-levels@390 R2: «Dec»": 1,
-  "chart-dense--far-levels@390 R3: «+0.56%»": 1,
   "chart-dense--far-levels@390 R3: «3»": 1,
-  "chart-dense--far-levels@390 R3: «87,319.78»": 1,
 
-  "chart-dense--far-levels@390-zoomed-in R2: «1K»": 1,
-  "chart-dense--far-levels@390-zoomed-in R3: «+0.56%»": 1,
   "chart-dense--far-levels@390-zoomed-in R3: «3»": 1,
-  "chart-dense--far-levels@390-zoomed-in R3: «87,319.78»": 1,
 
-  "chart-dense--far-levels@390-zoomed-out R3: «+0.56%»": 1,
   "chart-dense--far-levels@390-zoomed-out R3: «3»": 1,
-  "chart-dense--far-levels@390-zoomed-out R3: «87,319.78»": 1,
 
   "chart-dense--far-levels@768 R2: «Nov»": 1,
   "chart-dense--far-levels@768 R3: «+0.56%»": 2,
@@ -696,22 +669,15 @@
   "chart-dense--hedge@1920 R3: «87,319.78»": 1,
 
   "chart-dense--hedge@360 R2: «13 Nov»": 1,
-  "chart-dense--hedge@360 R3: «+0.56%»": 1,
   "chart-dense--hedge@360 R3: «3»": 1,
-  "chart-dense--hedge@360 R3: «87,319.78»": 1,
 
   "chart-dense--hedge@390 R2: «13 Nov»": 1,
-  "chart-dense--hedge@390 R3: «+0.56%»": 1,
   "chart-dense--hedge@390 R3: «3»": 1,
-  "chart-dense--hedge@390 R3: «87,319.78»": 1,
 
-  "chart-dense--hedge@390-zoomed-in R3: «+0.56%»": 1,
   "chart-dense--hedge@390-zoomed-in R3: «3»": 1,
-  "chart-dense--hedge@390-zoomed-in R3: «87,319.78»": 1,
 
-  "chart-dense--hedge@390-zoomed-out R3: «+0.56%»": 1,
+  "chart-dense--hedge@390-zoomed-out R2: «Oct»": 1,
   "chart-dense--hedge@390-zoomed-out R3: «3»": 1,
-  "chart-dense--hedge@390-zoomed-out R3: «87,319.78»": 1,
 
   "chart-dense--hedge@768 R2: «Nov»": 1,
   "chart-dense--hedge@768 R3: «+0.56%»": 2,
@@ -801,21 +767,13 @@
   "chart-dense--huge-prices@1920 R3: «7%»": 1,
 
   "chart-dense--huge-prices@360 R2: «13 Nov»": 1,
-  "chart-dense--huge-prices@360 R3: «+0.56%»": 1,
-  "chart-dense--huge-prices@360 R3: «1,234,567.89»": 1,
   "chart-dense--huge-prices@360 R3: «3»": 1,
 
   "chart-dense--huge-prices@390 R2: «13 Nov»": 1,
-  "chart-dense--huge-prices@390 R3: «+0.56%»": 1,
-  "chart-dense--huge-prices@390 R3: «1,234,567.89»": 1,
   "chart-dense--huge-prices@390 R3: «3»": 1,
 
-  "chart-dense--huge-prices@390-zoomed-in R3: «+0.56%»": 1,
-  "chart-dense--huge-prices@390-zoomed-in R3: «1,234,567.89»": 1,
   "chart-dense--huge-prices@390-zoomed-in R3: «3»": 1,
 
-  "chart-dense--huge-prices@390-zoomed-out R3: «+0.56%»": 1,
-  "chart-dense--huge-prices@390-zoomed-out R3: «1,234,567.89»": 1,
   "chart-dense--huge-prices@390-zoomed-out R3: «3»": 1,
 
   "chart-dense--huge-prices@768 R2: «Nov»": 1,
@@ -909,24 +867,14 @@
   "chart-dense--indicators@1920 R3: «87,319.78»": 1,
 
   "chart-dense--indicators@360 R2: «13 Nov»": 1,
-  "chart-dense--indicators@360 R3: «+0.56%»": 1,
   "chart-dense--indicators@360 R3: «3»": 1,
-  "chart-dense--indicators@360 R3: «87,319.78»": 1,
 
   "chart-dense--indicators@390 R2: «13 Nov»": 1,
-  "chart-dense--indicators@390 R3: «+0.56%»": 1,
   "chart-dense--indicators@390 R3: «3»": 1,
-  "chart-dense--indicators@390 R3: «87,319.78»": 1,
 
-  "chart-dense--indicators@390-zoomed-in R2: «2000.00»": 1,
-  "chart-dense--indicators@390-zoomed-in R3: «+0.56%»": 1,
   "chart-dense--indicators@390-zoomed-in R3: «3»": 1,
-  "chart-dense--indicators@390-zoomed-in R3: «87,319.78»": 1,
 
-  "chart-dense--indicators@390-zoomed-out R2: «1.2K»": 1,
-  "chart-dense--indicators@390-zoomed-out R3: «+0.56%»": 1,
   "chart-dense--indicators@390-zoomed-out R3: «3»": 1,
-  "chart-dense--indicators@390-zoomed-out R3: «87,319.78»": 1,
 
   "chart-dense--indicators@768 R2: «Nov»": 1,
   "chart-dense--indicators@768 R3: «+0.56%»": 2,
@@ -1016,23 +964,15 @@
   "chart-dense--long-names@1920 R3: «87,319.78»": 1,
 
   "chart-dense--long-names@360 R2: «13 Nov»": 1,
-  "chart-dense--long-names@360 R3: «+0.56%»": 1,
   "chart-dense--long-names@360 R3: «3»": 1,
-  "chart-dense--long-names@360 R3: «87,319.78»": 1,
 
   "chart-dense--long-names@390 R2: «13 Nov»": 1,
-  "chart-dense--long-names@390 R3: «+0.56%»": 1,
   "chart-dense--long-names@390 R3: «3»": 1,
-  "chart-dense--long-names@390 R3: «87,319.78»": 1,
 
-  "chart-dense--long-names@390-zoomed-in R3: «+0.56%»": 1,
   "chart-dense--long-names@390-zoomed-in R3: «3»": 1,
-  "chart-dense--long-names@390-zoomed-in R3: «87,319.78»": 1,
 
   "chart-dense--long-names@390-zoomed-out R2: «Oct»": 1,
-  "chart-dense--long-names@390-zoomed-out R3: «+0.56%»": 1,
   "chart-dense--long-names@390-zoomed-out R3: «3»": 1,
-  "chart-dense--long-names@390-zoomed-out R3: «87,319.78»": 1,
 
   "chart-dense--long-names@768 R2: «Nov»": 1,
   "chart-dense--long-names@768 R3: «+0.56%»": 2,
@@ -1122,23 +1062,15 @@
   "chart-dense--plan-details@1920 R3: «87,319.78»": 1,
 
   "chart-dense--plan-details@360 R2: «13 Nov»": 1,
-  "chart-dense--plan-details@360 R3: «+0.56%»": 1,
   "chart-dense--plan-details@360 R3: «3»": 1,
-  "chart-dense--plan-details@360 R3: «87,319.78»": 1,
 
   "chart-dense--plan-details@390 R2: «13 Nov»": 1,
-  "chart-dense--plan-details@390 R3: «+0.56%»": 1,
   "chart-dense--plan-details@390 R3: «3»": 1,
-  "chart-dense--plan-details@390 R3: «87,319.78»": 1,
 
-  "chart-dense--plan-details@390-zoomed-in R3: «+0.56%»": 1,
   "chart-dense--plan-details@390-zoomed-in R3: «3»": 1,
-  "chart-dense--plan-details@390-zoomed-in R3: «87,319.78»": 1,
 
   "chart-dense--plan-details@390-zoomed-out R2: «Oct»": 1,
-  "chart-dense--plan-details@390-zoomed-out R3: «+0.56%»": 1,
   "chart-dense--plan-details@390-zoomed-out R3: «3»": 1,
-  "chart-dense--plan-details@390-zoomed-out R3: «87,319.78»": 1,
 
   "chart-dense--plan-details@768 R2: «Nov»": 1,
   "chart-dense--plan-details@768 R3: «+0.56%»": 2,
@@ -1228,23 +1160,15 @@
   "chart-dense--plan-selected@1920 R3: «87,319.78»": 1,
 
   "chart-dense--plan-selected@360 R2: «13 Nov»": 1,
-  "chart-dense--plan-selected@360 R3: «+0.56%»": 1,
   "chart-dense--plan-selected@360 R3: «3»": 1,
-  "chart-dense--plan-selected@360 R3: «87,319.78»": 1,
 
   "chart-dense--plan-selected@390 R2: «13 Nov»": 1,
-  "chart-dense--plan-selected@390 R3: «+0.56%»": 1,
   "chart-dense--plan-selected@390 R3: «3»": 1,
-  "chart-dense--plan-selected@390 R3: «87,319.78»": 1,
 
-  "chart-dense--plan-selected@390-zoomed-in R3: «+0.56%»": 1,
   "chart-dense--plan-selected@390-zoomed-in R3: «3»": 1,
-  "chart-dense--plan-selected@390-zoomed-in R3: «87,319.78»": 1,
 
   "chart-dense--plan-selected@390-zoomed-out R2: «Oct»": 1,
-  "chart-dense--plan-selected@390-zoomed-out R3: «+0.56%»": 1,
   "chart-dense--plan-selected@390-zoomed-out R3: «3»": 1,
-  "chart-dense--plan-selected@390-zoomed-out R3: «87,319.78»": 1,
 
   "chart-dense--plan-selected@768 R2: «Nov»": 1,
   "chart-dense--plan-selected@768 R3: «+0.56%»": 2,
@@ -1333,23 +1257,14 @@
   "chart-dense--same-ends@1920 R3: «7%»": 1,
   "chart-dense--same-ends@1920 R3: «87,319.78»": 1,
 
-  "chart-dense--same-ends@360 R3: «+0.56%»": 1,
   "chart-dense--same-ends@360 R3: «3»": 1,
-  "chart-dense--same-ends@360 R3: «87,319.78»": 1,
 
   "chart-dense--same-ends@390 R2: «Dec»": 1,
-  "chart-dense--same-ends@390 R3: «+0.56%»": 1,
   "chart-dense--same-ends@390 R3: «3»": 1,
-  "chart-dense--same-ends@390 R3: «87,319.78»": 1,
 
-  "chart-dense--same-ends@390-zoomed-in R2: «1K»": 1,
-  "chart-dense--same-ends@390-zoomed-in R3: «+0.56%»": 1,
   "chart-dense--same-ends@390-zoomed-in R3: «3»": 1,
-  "chart-dense--same-ends@390-zoomed-in R3: «87,319.78»": 1,
 
-  "chart-dense--same-ends@390-zoomed-out R3: «+0.56%»": 1,
   "chart-dense--same-ends@390-zoomed-out R3: «3»": 1,
-  "chart-dense--same-ends@390-zoomed-out R3: «87,319.78»": 1,
 
   "chart-dense--same-ends@768 R2: «Nov»": 1,
   "chart-dense--same-ends@768 R3: «+0.56%»": 2,
@@ -1439,21 +1354,13 @@
   "chart-dense--tiny-prices@1920 R3: «7%»": 1,
 
   "chart-dense--tiny-prices@360 R2: «13 Nov»": 1,
-  "chart-dense--tiny-prices@360 R3: «+0.56%»": 1,
-  "chart-dense--tiny-prices@360 R3: «0.00001234»": 1,
   "chart-dense--tiny-prices@360 R3: «3»": 1,
 
   "chart-dense--tiny-prices@390 R2: «13 Nov»": 1,
-  "chart-dense--tiny-prices@390 R3: «+0.56%»": 1,
-  "chart-dense--tiny-prices@390 R3: «0.00001234»": 1,
   "chart-dense--tiny-prices@390 R3: «3»": 1,
 
-  "chart-dense--tiny-prices@390-zoomed-in R3: «+0.56%»": 1,
-  "chart-dense--tiny-prices@390-zoomed-in R3: «0.00001234»": 1,
   "chart-dense--tiny-prices@390-zoomed-in R3: «3»": 1,
 
-  "chart-dense--tiny-prices@390-zoomed-out R3: «+0.56%»": 1,
-  "chart-dense--tiny-prices@390-zoomed-out R3: «0.00001234»": 1,
   "chart-dense--tiny-prices@390-zoomed-out R3: «3»": 1,
 
   "chart-dense--tiny-prices@768 R2: «Nov»": 1,
@@ -1528,11 +1435,7 @@
   "chart-news-marks--hourly@390 R3: «+0.20%»": 2,
   "chart-news-marks--hourly@390 R3: «108,909.85»": 1,
 
-  "chart-news-marks--phone@1440 R3: «+0.20%»": 1,
-  "chart-news-marks--phone@1440 R3: «108,909.85»": 1,
 
-  "chart-news-marks--phone@390 R3: «+0.20%»": 1,
-  "chart-news-marks--phone@390 R3: «108,909.85»": 1,
 
   "chart-performance--fifty-thousand-bars-no-overlays@1440 R2: «03:00»": 1,
   "chart-performance--fifty-thousand-bars-no-overlays@1440 R2: «1.2K»": 1,
@@ -1686,17 +1589,9 @@
   "chart-releases--hourly@390 R3: «+0.20%»": 2,
   "chart-releases--hourly@390 R3: «108,909.85»": 1,
 
-  "chart-releases--phone-with-readings@1440 R3: «+0.20%»": 1,
-  "chart-releases--phone-with-readings@1440 R3: «108,909.85»": 1,
 
-  "chart-releases--phone-with-readings@390 R3: «+0.20%»": 1,
-  "chart-releases--phone-with-readings@390 R3: «108,909.85»": 1,
 
-  "chart-releases--phone@1440 R3: «+0.20%»": 1,
-  "chart-releases--phone@1440 R3: «108,909.85»": 1,
 
-  "chart-releases--phone@390 R3: «+0.20%»": 1,
-  "chart-releases--phone@390 R3: «108,909.85»": 1,
 
   "chart-replay--grid-replay@1440 R2: «3 Dec»": 1,
   "chart-replay--grid-replay@1440 R2: «4K»": 1,
@@ -1724,16 +1619,12 @@
   "chart-replay--single-replay-phone@1440 R3: «1×»": 1,
   "chart-replay--single-replay-phone@1440 R3: «2×»": 1,
   "chart-replay--single-replay-phone@1440 R3: «4×»": 1,
-  "chart-replay--single-replay-phone@1440 R3: «65,943»": 1,
   "chart-replay--single-replay-phone@1440 R3: «8×»": 1,
-  "chart-replay--single-replay-phone@1440 R3: «−0.74%»": 1,
 
   "chart-replay--single-replay-phone@390 R3: «1×»": 1,
   "chart-replay--single-replay-phone@390 R3: «2×»": 1,
   "chart-replay--single-replay-phone@390 R3: «4×»": 1,
-  "chart-replay--single-replay-phone@390 R3: «65,943»": 1,
   "chart-replay--single-replay-phone@390 R3: «8×»": 1,
-  "chart-replay--single-replay-phone@390 R3: «−0.74%»": 1,
 
   "chart-replay--single-replay@1440 R3: «1×»": 1,
   "chart-replay--single-replay@1440 R3: «2×»": 1,
@@ -1912,27 +1803,14 @@
   "chart-scenarios--second-highlighted@390 R3: «7%»": 1,
   "chart-scenarios--second-highlighted@390 R3: «99,540.42»": 1,
 
-  "chart-taps--plan-and-gap@1440 R2: «14 Dec»": 1,
-  "chart-taps--plan-and-gap@1440 R3: «+0.20%»": 1,
-  "chart-taps--plan-and-gap@1440 R3: «100,153.4»": 1,
 
   "chart-taps--plan-and-gap@390 R2: «20 Dec»": 1,
-  "chart-taps--plan-and-gap@390 R3: «+0.20%»": 1,
-  "chart-taps--plan-and-gap@390 R3: «100,153.4»": 1,
 
-  "chart-taps--stacked@1440 R3: «+0.20%»": 1,
-  "chart-taps--stacked@1440 R3: «100,153.4»": 1,
 
   "chart-taps--stacked@390 R2: «20 Dec»": 1,
-  "chart-taps--stacked@390 R3: «+0.20%»": 1,
-  "chart-taps--stacked@390 R3: «100,153.4»": 1,
 
-  "chart-taps--waves@1440 R3: «+0.20%»": 1,
-  "chart-taps--waves@1440 R3: «99,540.4»": 1,
 
   "chart-taps--waves@390 R2: «1.2K»": 1,
-  "chart-taps--waves@390 R3: «+0.20%»": 1,
-  "chart-taps--waves@390 R3: «99,540.4»": 1,
 
   "chart-timeframe-grid--analysis-error@1440 R3: «+12.81%»": 2,
   "chart-timeframe-grid--analysis-error@1440 R3: «+9.44%»": 2,
@@ -2006,16 +1884,12 @@
   "chart-whole-count--five-waves@1440 R3: «99,202.5»": 1,
   "chart-whole-count--five-waves@1440 R3: «−0.07%»": 2,
 
-  "chart-whole-count--five-waves@390 R3: «99,202.5»": 1,
-  "chart-whole-count--five-waves@390 R3: «−0.07%»": 1,
 
   "chart-whole-count--zigzag@1440 R3: «+0.07%»": 2,
   "chart-whole-count--zigzag@1440 R3: «1»": 1,
   "chart-whole-count--zigzag@1440 R3: «35%»": 1,
   "chart-whole-count--zigzag@1440 R3: «88,228.5»": 1,
 
-  "chart-whole-count--zigzag@390 R3: «+0.07%»": 1,
-  "chart-whole-count--zigzag@390 R3: «88,228.5»": 1,
 
   "components-progressbar--steps@1440 R3: «0%»": 1,
   "components-progressbar--steps@1440 R3: «100%»": 1,

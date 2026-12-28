@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useFolds } from '@/components/foldStore'
+import { useReplay } from '@/features/mtf/replay/replayStore'
 import { scenarioDetailPath, scenarioKeys } from '@/features/scenarios/api'
 import { ScenarioDetails } from '@/features/scenarios/ScenarioDetails'
 import { fakeApi } from '@/test/fakeApi'
@@ -41,6 +42,25 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('ScenarioDetails', () => {
+  it('says nothing of today while a replay of its market runs', async () => {
+    useReplay.getState().start(s.instrument, 1_700_000_000)
+    view((c) => {
+      seedScenarioQueries(c, { instrument: s.instrument, tf: '1d', scenarios })
+      seedLastClose(c, {
+        instrument: s.instrument,
+        tf: '1d',
+        bars: fixtureBars({ count: 300, tf: '1d' }),
+      })
+      c.setQueryData(scenarioKeys.detail(id), fixtureDetail(s))
+    })
+    expect(await screen.findByText(/^Replay: what happened/)).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent(
+      /away|last close|reached|of the ranking|changed|Show on chart/i,
+    )
+    expect(screen.getByText('What would prove it wrong')).toBeInTheDocument()
+    useReplay.getState().exit()
+  })
+
   it('shows the sentence, the levels, the ranking and every fold from a seeded detail', async () => {
     view((c) => c.setQueryData(scenarioKeys.detail(id), fixtureDetail(s)))
     expect(

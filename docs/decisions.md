@@ -74,6 +74,32 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **It shows the newest 1,000 periods of the chosen length;** 1w reaches the start, shorter ones do not.
   Every time on it is in UTC.
 
+## 2026-12-27 · The phone chart: rows around it, nothing over it (#132)
+
+- **Nothing lies over the candles on a phone in portrait.** Price and count stand above the chart, warnings in a
+  row of their own under them; candle lengths, your position, the chosen count's levels and the counts to choose
+  from stand below. This replaces the first step below.
+- **Never hidden:** your own stop, liquidation and amount at risk, the invalid level, late or old prices, and every
+  warning, in words or counted as "1 more warning". The rest is behind "Details".
+- **The scale puts the candles first.** Your stop, entry and next take profit are pulled into the picture only while
+  the candles keep 60% of its height.
+- **Targets the price has already been at leave the chart,** so that they do not look like targets ahead.
+- **A turned phone** shows the chart and one line: the price and the first warning.
+- **A low phone screen** has a volume pane of 48 px, closed while the price pane would still be under 240 px.
+- **A CME gap is named without its price,** which its card gives.
+- **Release names and news marks have rows of their own on a phone:** while one is in view, the scale keeps the
+  candles out of them, and a release is named by its short word ("CPI") rather than a dot, also next to the
+  newest candle.
+- **“Show on chart” here:** what it says about the view is a row above the chart, with its buttons, and
+  “Details” has a “Whole count” button that closes the sheet. While a whole count is shown, targets already
+  reached are drawn again.
+- **One figure for what a position can lose:** the server's, as on the plan card. With only a
+  trailing stop it says "No fixed limit" too, and the stop beside it says "Trailing stop".
+- **Levels and targets are judged by the last closed candle of the chart,** so that nothing flickers or changes the
+  chart's height while a candle runs, and so that a replay judges by its own past.
+- **Left for later:** "1 day" and "1 week" in the strip of candle lengths.
+- **What would change it:** how the owner finds it on their phone.
+
 ## 2026-12-27 · Show on chart shows the whole count (#132)
 
 - **Why:** counts begin hundreds to thousands of bars back, so the chart's usual view showed only the tail of the

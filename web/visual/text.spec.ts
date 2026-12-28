@@ -37,6 +37,8 @@ const HEIGHTS: Record<number, number> = {
 const EVERY_STORY = [390, 1440]
 /** Stories that force the desktop layout: the app never shows it in a phone's window. */
 const DESKTOP_ONLY = 'desktop-only'
+/** Stories of the phone's layout: the app never shows it in a wide window. */
+const PHONE_ONLY = 'phone-only'
 /** The dense chart stories are also looked at here, and zoomed in and out. */
 const DENSE_ONLY = [360, 768, 1280, 1920]
 /** These write a new number every second: they are looked at as they first appear. */
@@ -53,7 +55,8 @@ interface Case {
 const cases: Case[] = stories.flatMap(({ id, tags }) => {
   const dense = id.startsWith('chart-dense--')
   const at = (width: number): Case => ({ key: `${id}@${width}`, story: id, width })
-  if (!dense) return EVERY_STORY.filter((w) => w > 390 || !tags?.includes(DESKTOP_ONLY)).map(at)
+  if (!dense)
+    return EVERY_STORY.filter((w) => !tags?.includes(w > 390 ? PHONE_ONLY : DESKTOP_ONLY)).map(at)
   return [
     ...[...EVERY_STORY, ...DENSE_ONLY].map(at),
     ...EVERY_STORY.flatMap((width) =>
