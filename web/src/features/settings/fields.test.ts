@@ -24,6 +24,20 @@ const specs = [
 ]
 /** Settings the app writes by itself. */
 const WITHOUT_FIELD = ['display.seen']
+const PLAIN_NUMBERS = [
+  'waves.confidence_temperature',
+  'waves.confluence_weight_cme_gap',
+  'waves.confluence_weight_fvg',
+  'waves.confluence_weight_higher_tf',
+  'waves.fib_sigma',
+  'waves.move_on_retrace',
+  'waves.running_flat_penalty',
+  'waves.score_prior_weight',
+  'waves.soft_invalidation_penalty',
+  'waves.target_weight_child',
+  'waves.target_weight_parent',
+  'waves.unresolved_subwave_penalty',
+]
 const specOf = (path: string): FieldSpec => specs.find((s) => s.path === path)!
 
 const ctx: ParseContext = {
@@ -53,6 +67,17 @@ describe('the field tables', () => {
       .filter((path) => !WITHOUT_FIELD.includes(path))
       .sort()
     expect(specs.map((s) => s.path).sort()).toEqual(known)
+  })
+
+  it('say what each does, and its unit where it has one', () => {
+    for (const spec of specs) expect(spec.help, spec.path).toBeTruthy()
+    const counted = ['integer', 'number']
+    const without = specs
+      .filter((s) => counted.includes(s.kind) && !s.unit)
+      .map((s) => s.path)
+      .sort()
+    // Plain numbers on a scale that the help names.
+    expect(without).toEqual(PLAIN_NUMBERS)
   })
 
   it('round trip every default through the input text', () => {

@@ -59,7 +59,7 @@ describe('the empty Open view', () => {
     expectState(
       'You don’t follow a market that gets trade plans',
       'Plans are made for the Bybit BTCUSDT perpetual, from the wave counts on Binance spot. Follow either one to get them.',
-      'Followed instruments',
+      'Followed markets',
       '/settings/instruments',
     )
   })
@@ -152,7 +152,7 @@ describe('the empty Open view', () => {
     fakeApi({ 'GET /watchlist': [500] })
     showAsking([[...queryKeys.watchlist]], {})
     expect(await screen.findByText(/Follow BTCUSDT on Binance spot/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Followed instruments' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Followed markets' })).toBeInTheDocument()
   })
 
   it('tells a member who follows nothing about following when the settings fail', async () => {

@@ -73,12 +73,12 @@ describe('saving', () => {
 })
 
 describe('the plan filters', () => {
-  const minimum = () => field(/^Minimum relative likelihood/)
+  const minimum = () => field(/^Lowest share of the ranking/)
 
   it('shows both limits as percentages', async () => {
     renderAt('/settings/filters')
     expect(await minimum()).toHaveValue('5')
-    expect(await field(/^Opposing likelihood limit/)).toHaveValue('50')
+    expect(await field(/^Opposing share limit/)).toHaveValue('50')
   })
 
   it('ties the hint to the minimum, and drops it beside an entry it is not about', async () => {
@@ -238,7 +238,7 @@ describe('alerts', () => {
     const near = await field(/^Near means within/)
     expect(near).toBeEnabled()
     await userEvent.click(
-      screen.getByRole('switch', { name: 'Price near an open BTC primary gap' }),
+      screen.getByRole('switch', { name: 'Price near an open Bitcoin CME gap' }),
     )
     expect(near).toBeDisabled()
   })
@@ -247,10 +247,10 @@ describe('alerts', () => {
 describe('analysis settings', () => {
   it('shows the error dot on the tab of a field with an error', async () => {
     renderAt('/settings/analysis', 'admin')
-    const beam = await field(/^Beam width/).catch(() => null)
+    const beam = await field(/^Unfinished counts kept(?! per)/).catch(() => null)
     expect(beam).toBeNull() // the Waves tab is not the first
     await userEvent.click(await screen.findByRole('tab', { name: 'Waves' }))
-    const input = await field(/^Beam width/)
+    const input = await field(/^Unfinished counts kept(?! per)/)
     expect(input).toHaveValue(String(analysisSettings.waves.beam_width))
     await userEvent.clear(input)
     await userEvent.type(input, '0')
@@ -287,7 +287,7 @@ describe('commas', () => {
 
 describe('errors on a tab that is not shown', () => {
   const swingsEdit = async () => {
-    const period = await field(/^ATR period/)
+    const period = await field(/^Candles for the average range/)
     await userEvent.clear(period)
     await userEvent.type(period, '15')
   }
@@ -296,7 +296,7 @@ describe('errors on a tab that is not shown', () => {
     const calls = fakeApi({})
     renderAt('/settings/analysis', 'admin')
     await userEvent.click(await screen.findByRole('tab', { name: 'Waves' }))
-    const beam = await field(/^Beam width/)
+    const beam = await field(/^Unfinished counts kept(?! per)/)
     await userEvent.clear(beam)
     await userEvent.type(beam, '0')
     await userEvent.click(screen.getByRole('tab', { name: /Swings/ }))
@@ -304,7 +304,11 @@ describe('errors on a tab that is not shown', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Fix 1 field on Waves')
     expect(screen.getByRole('tab', { name: /Waves/ })).toHaveAttribute('aria-selected', 'true')
-    await waitFor(() => expect(screen.getByRole('textbox', { name: /^Beam width/ })).toHaveFocus())
+    await waitFor(() =>
+      expect(
+        screen.getByRole('textbox', { name: /^Unfinished counts kept(?! per)/ }),
+      ).toHaveFocus(),
+    )
     expect(calls).toHaveLength(0)
   })
 
@@ -320,10 +324,14 @@ describe('errors on a tab that is not shown', () => {
     renderAt('/settings/analysis', 'admin')
     await swingsEdit()
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
-    expect(await screen.findByText('At least 1')).toBeInTheDocument()
+    expect(await screen.findByText('At least 1 count')).toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent('Fix 1 field on Waves')
     expect(screen.getByRole('tab', { name: /Waves/ })).toHaveAttribute('aria-selected', 'true')
-    await waitFor(() => expect(screen.getByRole('textbox', { name: /^Beam width/ })).toHaveFocus())
+    await waitFor(() =>
+      expect(
+        screen.getByRole('textbox', { name: /^Unfinished counts kept(?! per)/ }),
+      ).toHaveFocus(),
+    )
   })
 
   it('does not check or send a field that its switch disables', async () => {
@@ -334,7 +342,7 @@ describe('errors on a tab that is not shown', () => {
     await userEvent.type(near, 'abc')
     expect(await screen.findByText('Enter a number')).toBeInTheDocument()
     await userEvent.click(
-      screen.getByRole('switch', { name: 'Price near an open BTC primary gap' }),
+      screen.getByRole('switch', { name: 'Price near an open Bitcoin CME gap' }),
     )
     expect(screen.queryByText('Enter a number')).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
@@ -347,7 +355,7 @@ describe('the plan instrument and wave series', () => {
   it('offer only watched instruments, the history series offers all', async () => {
     renderAt('/settings/analysis', 'admin')
     await userEvent.click(await screen.findByRole('tab', { name: 'Data' }))
-    await userEvent.click(await screen.findByRole('combobox', { name: 'Plan instrument' }))
+    await userEvent.click(await screen.findByRole('combobox', { name: 'Plan market' }))
     expect(await screen.findByRole('option', { name: 'S&P 500 futures' })).toBeInTheDocument()
     expect(screen.queryByRole('option', { name: /Bitstamp/ })).not.toBeInTheDocument()
     await userEvent.keyboard('{Escape}')
@@ -363,19 +371,19 @@ describe('after a refused save', () => {
     const calls = fakeApi({})
     renderAt('/settings/analysis', 'admin')
     const cell = await screen.findByRole('textbox', {
-      name: 'Sensitivity per timeframe, 1w, coarse',
+      name: 'Swing size per candle length, 1w, coarse',
     })
     await userEvent.clear(cell)
     await userEvent.type(cell, 'abc')
     await userEvent.click(screen.getByRole('tab', { name: /Waves/ }))
-    const beam = await field(/^Beam width/)
+    const beam = await field(/^Unfinished counts kept(?! per)/)
     await userEvent.clear(beam)
     await userEvent.type(beam, '160')
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Fix 1 field on Swings')
     await waitFor(() =>
       expect(
-        screen.getByRole('textbox', { name: /^Sensitivity per timeframe, 15m, coarse/ }),
+        screen.getByRole('textbox', { name: /^Swing size per candle length, 15m, coarse/ }),
       ).toHaveFocus(),
     )
     expect(calls).toHaveLength(0)
@@ -406,7 +414,7 @@ describe('after a refused save', () => {
     await userEvent.clear(near)
     await userEvent.type(near, '1.5')
     await userEvent.click(
-      screen.getByRole('switch', { name: 'Price near an open BTC primary gap' }),
+      screen.getByRole('switch', { name: 'Price near an open Bitcoin CME gap' }),
     )
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
     await screen.findByText('Changes saved.', { selector: 'p' })

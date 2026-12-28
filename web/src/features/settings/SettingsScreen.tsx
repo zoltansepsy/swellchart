@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils'
 import { AccountSection } from './AccountSection'
 import { DisplayDevice } from './DisplayDevice'
 import { EquityPanel } from './EquityPanel'
+import { FollowNone } from './FollowNone'
 import { FollowedInstrumentsSection } from './FollowedInstrumentsSection'
 import { Notice } from './Notice'
 import { PersonalSettingsSection } from './PersonalSettingsSection'
@@ -61,13 +62,16 @@ function SectionBody({ id }: { id: SectionId }) {
         <PersonalSettingsSection
           page={ALERTS_PAGE}
           before={() => (
-            <Notice>
-              Alerts are sent by Telegram once your chat is{' '}
-              <Link to="/settings/telegram" className="underline underline-offset-3">
-                linked
-              </Link>
-              .
-            </Notice>
+            <>
+              <FollowNone />
+              <Notice>
+                Alerts are sent by Telegram once your chat is{' '}
+                <Link to="/settings/telegram" className="underline underline-offset-3">
+                  linked
+                </Link>
+                .
+              </Notice>
+            </>
           )}
         />
       )
@@ -133,7 +137,7 @@ function SectionNav({
 }) {
   const groups = [
     { title: 'Your settings', items: sections.filter((s) => s.group === 'personal') },
-    { title: 'Admin', items: sections.filter((s) => s.group === 'admin') },
+    { title: 'Admin only', items: sections.filter((s) => s.group === 'admin') },
   ].filter((g) => g.items.length > 0)
   return (
     <nav
@@ -167,7 +171,7 @@ function SectionNav({
 function PhoneList({ sections, who }: { sections: Section[]; who: string | null }) {
   const groups = [
     { title: 'Your settings', items: sections.filter((s) => s.group === 'personal') },
-    { title: 'Admin', items: sections.filter((s) => s.group === 'admin') },
+    { title: 'Admin only', items: sections.filter((s) => s.group === 'admin') },
   ].filter((g) => g.items.length > 0)
   const connected = useAccountConnected()
   return (

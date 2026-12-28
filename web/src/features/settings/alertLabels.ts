@@ -4,7 +4,7 @@ import type { AlertItem, AlertType } from '@/lib/telegram'
 const TYPES: Record<AlertType, string> = {
   new_plan: 'New plan',
   plan_entry_zone: 'Entry reached',
-  scenario_invalidated: 'Count invalidated',
+  scenario_invalidated: 'Wave count invalid',
   target_reached: 'Target reached',
   gap_filled: 'Gap filled',
   new_gap: 'New gap',
