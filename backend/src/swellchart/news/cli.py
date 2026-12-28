@@ -195,6 +195,9 @@ def _tree_status(
     """Nothing while the connection never ran."""
     if (state := states.get(NewsSource.TREE)) is None:
         return
+    if state.switched_off:
+        print(f"tree: switched off; newest item {_at(newest)}")
+        return
     found, since = tree_state(state, newest, now)
     parts = [f"tree: {found.value}" + ("" if since is None else f" since {_at(since)}")]
     parts += [f"last heard {_at(state.read_at)}", f"newest item {_at(newest)}"]

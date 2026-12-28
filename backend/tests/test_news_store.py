@@ -436,12 +436,46 @@ def check_everything_of_tree_can_be_deleted(store: NewsStore) -> None:
     assert store.forget() == 0
 
 
+def check_the_posts_filter_and_the_switch(store: NewsStore) -> None:
+    save(store, CD, item("a", "Bitcoin from a feed"))
+    store.save_pushed(
+        [pushed("p"), replace(pushed("q", "Ether", after=MINUTE), kind=NewsKind.ARTICLE)]
+    )
+    named = [NewsSource.TREE, NewsSource.COINDESK]
+    for posts, keys in ((None, {"a", "p", "q"}), (True, {"p"}), (False, {"a", "q"})):
+        found = store.headlines(limit=10, sources=named, posts=posts)
+        assert {h.first.key for h in found} == keys, posts
+    assert store.headlines(limit=10, posts=True) == []
+    assert [h.first.kind for h in store.headlines(limit=10, sources=[NewsSource.TREE])] == [
+        NewsKind.ARTICLE,
+        NewsKind.POST,
+    ]
+    store.switch_tree(off=True, at=NOW)
+    state = store.states()[NewsSource.TREE]
+    assert (state.switched_off, state.read_at, state.error) == (True, None, None)
+    store.switch_tree(off=False, at=NOW)
+    assert NewsSource.TREE not in store.states()
+    # A row that says more stays, and deleting everything keeps that it is switched off.
+    store.save_read(
+        NewsSource.TREE, [], received_at=NOW, etag="x", last_modified=None, next_try_at=NOW
+    )
+    store.switch_tree(off=True, at=NOW + HOUR)
+    state = store.states()[NewsSource.TREE]
+    assert (state.switched_off, state.read_at, state.etag) == (True, NOW, "x")
+    assert store.forget() == 2
+    state = store.states()[NewsSource.TREE]
+    assert (state.switched_off, state.read_at, state.etag) == (True, None, None)
+    store.switch_tree(off=False, at=NOW)
+    assert NewsSource.TREE not in store.states()
+
+
 CHECKS = (
     check_pushed_versions_and_places,
     check_the_same_text_is_shown_once_a_day,
     check_held_back_items_are_deleted_whole,
     check_everything_of_tree_can_be_deleted,
     check_tree_only_when_named,
+    check_the_posts_filter_and_the_switch,
     check_tree_marks_only_when_named,
     check_marks,
     check_a_title_changed_back_is_a_third_version,

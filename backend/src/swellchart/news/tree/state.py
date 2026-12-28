@@ -31,6 +31,39 @@ def connected_since(state: SourceState) -> datetime | None:
     return at if at.tzinfo else None
 
 
+class FastNews(StrEnum):
+    """What the news list says of the fast source."""
+
+    CONNECTED = "connected"
+    LOST = "lost"
+    SILENT = "silent"
+    NOT_ALLOWED = "not_allowed"
+    NOT_IN_USE = "not_in_use"
+    NEVER_CONNECTED = "never_connected"
+
+
+def fast_news(
+    state: SourceState | None, newest: datetime | None, now: datetime
+) -> tuple[FastNews, datetime | None]:
+    """The state and since when; None: it says no time."""
+    if state is None:
+        return FastNews.NEVER_CONNECTED, None
+    if state.switched_off:
+        return FastNews.NOT_IN_USE, None
+    found, since = tree_state(state, newest, now)
+    match found:
+        case TreeState.NOT_ALLOWED:
+            return FastNews.NOT_ALLOWED, since
+        case _ if state.read_at is None:
+            return FastNews.NEVER_CONNECTED, None
+        case TreeState.LOST:
+            return FastNews.LOST, since
+        case TreeState.SILENT:
+            return FastNews.SILENT, since
+        case TreeState.CONNECTED:
+            return FastNews.CONNECTED, connected_since(state)
+
+
 def tree_state(
     state: SourceState, newest: datetime | None, now: datetime
 ) -> tuple[TreeState, datetime | None]:

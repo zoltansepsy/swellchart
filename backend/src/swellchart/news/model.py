@@ -99,6 +99,7 @@ class Row:
     about: tuple[NewsAbout, ...]
     topic: NewsTopic
     author: str | None = None  # `tree` only: see `PushedItem.author`
+    kind: NewsKind | None = None  # `tree` only; see `news.sources.kind_of`
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +115,7 @@ class SourceState:
     failures: int = 0
     etag: str | None = None
     last_modified: str | None = None
+    switched_off: bool = False  # `tree` only: the worker runs without the connection
 
 
 @dataclass(frozen=True, slots=True)

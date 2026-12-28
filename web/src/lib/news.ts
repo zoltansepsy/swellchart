@@ -8,6 +8,10 @@ export type NewsSource = 'coindesk' | 'defiant' | 'fed' | 'bea' | 'sec' | 'cftc'
 export type NewsTopic = 'hack_outage' | 'etf' | 'regulation' | 'macro' | 'exchange' | 'other'
 export type NewsAbout = 'bitcoin' | 'ether' | 'crypto' | 'us_macro'
 export type NewsTrouble = 'never_read' | 'not_reading' | 'silent'
+/** What an item is: a feed's by its source, a Tree News item its own. */
+export type NewsKind = 'post' | 'article' | 'notice' | 'government'
+export type FastNewsState =
+  'connected' | 'lost' | 'silent' | 'not_allowed' | 'not_in_use' | 'never_connected'
 export type NewsSourceError = 'refused' | 'unreachable' | 'changed'
 
 /**
@@ -16,11 +20,13 @@ export type NewsSourceError = 'refused' | 'unreachable' | 'changed'
  */
 export interface Headline {
   id: number
-  source: NewsSource
+  /** `tree` (Tree News) only when asked for: `all_sources` or `source=tree`. */
+  source: NewsSource | 'tree'
   name: string
   title: string
   summary: string | null
-  link: string
+  /** Null: only for a `tree` item without a safe address. */
+  link: string | null
   published_at: string | null
   about: NewsAbout[]
   topic: NewsTopic
@@ -33,6 +39,11 @@ export interface Headline {
   /** When the latest version arrived; null: never edited. */
   edited_at: string | null
   versions: number
+  kind: NewsKind
+  /** Of a post: the account. */
+  handle: string | null
+  /** That account is an official body's. */
+  official: boolean
 }
 
 export interface NewsSourceState {
@@ -49,6 +60,10 @@ export interface NewsPage {
   headlines: Headline[]
   sources: NewsSourceState[]
   next: string | null
+  /** The first headline after this page is a post: a run of posts at its end may go on. */
+  continues_with_post: boolean
+  /** The fast source (Tree News), and since when; `since` null: it says no time. */
+  fast_news: { state: FastNewsState; since: string | null }
 }
 
 export interface NewsFilter {

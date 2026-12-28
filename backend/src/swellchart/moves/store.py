@@ -48,8 +48,16 @@ class MoveStore(Protocol):
 
     def detected_since(self, at: datetime) -> list[StoredMove]: ...
 
-    def moves(self, *, limit: int, before: int | None = None) -> list[StoredMove]:
-        """The newest first; `before` is the id of the last one of the page before."""
+    def moves(
+        self,
+        *,
+        limit: int,
+        before: int | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
+    ) -> list[StoredMove]:
+        """The newest first; `before` is the id of the last one of the page before. `since` and
+        `until`: of those that ended then, both included."""
         ...
 
     def links(self, move_ids: Sequence[int]) -> dict[int, dict[int, bool]]:
@@ -145,10 +153,19 @@ class PostgresMoveStore:
     def detected_since(self, at: datetime) -> list[StoredMove]:
         return self._select("where detected_at >= %s order by id", [at])
 
-    def moves(self, *, limit: int, before: int | None = None) -> list[StoredMove]:
+    def moves(
+        self,
+        *,
+        limit: int,
+        before: int | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
+    ) -> list[StoredMove]:
         return self._select(
-            "where (%s::bigint is null or id < %s::bigint) order by id desc limit %s",
-            [before, before, limit],
+            "where (%s::bigint is null or id < %s::bigint) "
+            "and (%s::timestamptz is null or ended_at >= %s) "
+            "and (%s::timestamptz is null or ended_at <= %s) order by id desc limit %s",
+            [before, before, since, since, until, until, limit],
         )
 
     def links(self, move_ids: Sequence[int]) -> dict[int, dict[int, bool]]:
@@ -210,8 +227,21 @@ class MemoryMoveStore:
     def detected_since(self, at: datetime) -> list[StoredMove]:
         return [s for s in self.stored if s.detected_at >= at]
 
-    def moves(self, *, limit: int, before: int | None = None) -> list[StoredMove]:
-        found = [s for s in reversed(self.stored) if before is None or s.id < before]
+    def moves(
+        self,
+        *,
+        limit: int,
+        before: int | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
+    ) -> list[StoredMove]:
+        found = [
+            s
+            for s in reversed(self.stored)
+            if (before is None or s.id < before)
+            and (since is None or s.move.ended_at >= since)
+            and (until is None or s.move.ended_at <= until)
+        ]
         return found[:limit]
 
     def links(self, move_ids: Sequence[int]) -> dict[int, dict[int, bool]]:

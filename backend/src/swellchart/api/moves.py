@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
+from pydantic import AwareDatetime, BaseModel
 
 from swellchart.api.auth import UserDep
 from swellchart.api.gaps import NowDep
@@ -68,6 +68,8 @@ class PriceMoveOut(BaseModel):
 class PriceMovesOut(BaseModel):
     as_of: datetime
     moves: list[PriceMoveOut]  # the newest first
+    # Older moves of the asked range are left out: ask again with `before`, the last id here.
+    more: bool
 
 
 def _headline(told: Told, links: dict[int, bool]) -> MoveHeadlineOut:
@@ -121,14 +123,18 @@ def list_price_moves(
     now: NowDep,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     before: Annotated[int | None, Query(ge=1, le=2**62, description="id of the last one")] = None,
+    since: Annotated[AwareDatetime | None, Query(description="ended then or later")] = None,
+    until: Annotated[AwareDatetime | None, Query(description="ended then or earlier")] = None,
 ) -> PriceMovesOut:
-    found = store.moves(limit=limit, before=before)
+    asked = store.moves(limit=limit + 1, before=before, since=since, until=until)
+    found = asked[:limit]
     links = store.links([m.id for m in found])
     wanted = sorted({i for of in links.values() for i in of})
     shown = {h.first.id: h for h in news.items(wanted)}
     keys = {i.id: i.key for i in market.instruments()} if found else {}
     return PriceMovesOut(
         as_of=now,
+        more=len(asked) > limit,
         moves=[
             _move(
                 m,

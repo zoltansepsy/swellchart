@@ -63,6 +63,41 @@ def test_switched_off_nothing_starts(value: str | None, monkeypatch: pytest.Monk
     assert names() == set()
 
 
+def test_the_worker_notes_whether_it_is_in_use(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(intake, "start", lambda _store, *, key: None)
+    store = MemoryNewsStore()
+    add_tree_jobs(BackgroundScheduler(), Env(), store=store, clock=lambda: NOW)
+    assert store.states()[TREE].switched_off
+    add_tree_jobs(BackgroundScheduler(), Env(tree_news_enabled=True), store=store)
+    # The row said nothing else, so it is gone.
+    assert TREE not in store.states()
+
+
+def test_switching_on_and_off_keeps_what_was_heard() -> None:
+    store = MemoryNewsStore()
+    store.save_read(TREE, [], received_at=NOW, etag=None, last_modified=None, next_try_at=NOW)
+    store.switch_tree(off=True, at=NOW + DAY)
+    assert (store.states()[TREE].read_at, store.states()[TREE].switched_off) == (NOW, True)
+    store.switch_tree(off=False, at=NOW + DAY)
+    assert (store.states()[TREE].read_at, store.states()[TREE].switched_off) == (NOW, False)
+
+
+def test_a_switch_that_could_not_be_stored_is_tried_again(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = MemoryNewsStore()
+    real = store.switch_tree
+    monkeypatch.setattr(store, "switch_tree", lambda **_: 1 / 0)
+    scheduler = BackgroundScheduler()
+    add_tree_jobs(scheduler, Env(), store=store, clock=lambda: NOW)
+    assert "tree: its switch was not stored: ZeroDivisionError" in caplog.text
+    jobs = {job.id: job for job in scheduler.get_jobs()}
+    assert set(jobs) == {"tree_prune", "tree_switch"}
+    monkeypatch.setattr(store, "switch_tree", real)
+    jobs["tree_switch"].func()
+    assert store.states()[TREE].switched_off
+
+
 def test_the_worker_does_not_load_the_connection_when_off() -> None:
     code = (
         "import sys; import swellchart.worker.tree_jobs as t; "
@@ -223,6 +258,11 @@ def test_status(capsys: pytest.CaptureFixture[str]) -> None:
     store.save_failure(TREE, ContextSourceError.REFUSED, "tree: refused", at=NOW, next_try_at=NOW)
     run(["status"], store)
     assert "tree: not allowed since 2026-12-25 12:00Z" in capsys.readouterr().out
+    store.switch_tree(off=True, at=NOW)
+    run(["status"], store)
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "tree: switched off; newest item 2026-12-25 12:00Z"
+    )
 
 
 @pytest.mark.parametrize("minutes", ["0", "61"])
