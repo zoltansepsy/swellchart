@@ -1,10 +1,12 @@
 import { act, render, screen } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import { StrictMode, type ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ChartScreen } from '@/features/chart/ChartScreen'
 import { useReplay } from '@/features/mtf/replay/replayStore'
+import { useMoveFocus } from '@/features/news/moves/focus'
 import { resetStores } from '@/test/fixtures'
+import { move } from '@/test/moveFixtures'
 import { MTF_INSTRUMENT } from '@/test/mtfFixtures'
 import { Providers } from '@/test/Providers'
 import { useUi } from '@/stores/ui'
@@ -14,8 +16,9 @@ const liveHook = vi.hoisted(() => vi.fn())
 
 vi.mock('@/features/chart/useCandles', () => ({
   useCandles: (...args: unknown[]) => {
-    candlesHook(...args)
-    return { status: 'pending', refreshRecent: () => undefined }
+    // A test may name the status of its first render.
+    const status = (candlesHook(...args) as string | undefined) ?? 'pending'
+    return { status, olderError: null, refreshRecent: () => undefined }
   },
 }))
 vi.mock('@/features/prices/useLiveCandles', () => ({
@@ -145,5 +148,54 @@ describe('ChartScreen modes', () => {
     useReplay.getState().start(MTF_INSTRUMENT, 1_000)
     view().unmount()
     expect(useReplay.getState().instrument).toBeNull()
+  })
+})
+
+describe('an unfinished "Show on chart"', () => {
+  const asked = () => move(1, '2026-12-20T06:00:00Z', { instrument: MTF_INSTRUMENT })
+  beforeEach(() => {
+    useUi.setState({ timeframe: '15m' })
+    useMoveFocus.getState().set(asked())
+  })
+
+  it('waits for the single chart, also under StrictMode', async () => {
+    render(
+      <StrictMode>
+        <Providers path="/chart">
+          <ChartScreen />
+        </Providers>
+      </StrictMode>,
+    )
+    await screen.findByRole('group', { name: 'single chart' })
+    await act(async () => {})
+    expect(useMoveFocus.getState().move).not.toBeNull()
+  })
+
+  it.each([
+    ['4 charts', () => useUi.setState({ chartLayout: 'grid' })],
+    ['a replay', () => useReplay.getState().start(MTF_INSTRUMENT, 1_000)],
+    ['the marks switched off', () => useUi.setState({ showMoves: false })],
+    ['another timeframe', () => useUi.setState({ timeframe: '1h' })],
+    ['another market', () => useUi.setState({ instrument: 'ES@cme-continuous' })],
+  ])('ends with %s', async (_, leave) => {
+    view()
+    await screen.findByRole('group', { name: 'single chart' })
+    act(leave)
+    expect(useMoveFocus.getState().move).toBeNull()
+  })
+
+  it('ends when the page is left', async () => {
+    const page = view()
+    await screen.findByRole('group', { name: 'single chart' })
+    page.unmount()
+    await act(async () => {})
+    expect(useMoveFocus.getState().move).toBeNull()
+  })
+
+  it('ends when the candles failed to load', async () => {
+    candlesHook.mockReturnValueOnce('error')
+    view()
+    await act(async () => {})
+    expect(useMoveFocus.getState().move).toBeNull()
   })
 })

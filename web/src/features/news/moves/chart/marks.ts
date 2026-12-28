@@ -1,6 +1,7 @@
 /** The sudden moves as marks of a chart: which share one, their words and their places. Pure. */
 import { TF_SECONDS } from '@/features/chart/candles'
-import type { SpotLabel } from '@/features/chart/overlays/labels/types'
+import { crosses } from '@/features/chart/overlays/labels/layout'
+import type { Box, Point, SpotLabel } from '@/features/chart/overlays/labels/types'
 import type { MarkGroup } from '@/features/news/chart/newsMarks'
 import { moveMinutes, moveWords, percent } from '@/features/news/moves/text'
 import { formatClock } from '@/lib/format'
@@ -61,6 +62,42 @@ const OFFSETS: readonly (readonly [rows: number, side: number])[] = [
 const ROW = 14
 const GAP = 4
 
+/** A line that runs through more candles than this cannot be followed to its own. */
+const MAX_CROSSED = 1
+
+/** The nearest point of a box: where the layout ends a label's line. */
+const nearestPoint = (from: Point, box: Box): Point => ({
+  x: Math.min(Math.max(from.x, box.x), box.x + box.w),
+  y: Math.min(Math.max(from.y, box.y), box.y + box.h),
+})
+
+/** Whether a line from a mark's candle runs through more than `MAX_CROSSED` other candles. */
+function hidden(from: Point, box: Box, bar: number, where: Where): boolean {
+  const x = where.x(bar)
+  const next = where.x(bar + 1)
+  if (x === null || next === null || !(next > x)) return false
+  const spacing = next - x
+  const line = { from, to: nearestPoint(from, box) }
+  // A candle's body and a little air, at least the pixel it is drawn with.
+  const width = Math.max(1.5, spacing * 0.8)
+  const near = Math.min(from.x, line.to.x) - width / 2
+  const far = Math.max(from.x, line.to.x) + width / 2
+  const last = bar + Math.floor((far - x) / spacing)
+  let crossed = 0
+  for (let i = bar + Math.ceil((near - x) / spacing); i <= last && crossed <= MAX_CROSSED; i++) {
+    const candle = i === bar ? null : where.candle(i)
+    if (!candle) continue
+    const body = {
+      x: x + (i - bar) * spacing - width / 2,
+      y: candle.high,
+      w: width,
+      h: Math.max(1.5, candle.low - candle.high),
+    }
+    if (crosses(line, body)) crossed++
+  }
+  return crossed > MAX_CROSSED
+}
+
 /**
  * The marks as labels of the chart's layout, which keeps them off candles and other names and
  * counts those without room. The newest of a group gives its place.
@@ -98,11 +135,16 @@ export function moveSpots(groups: readonly MoveGroup[], where: Where): SpotLabel
         }))
         // A first place that is never taken: a label at any other one gets its line.
         const never = { x: NaN, y: NaN }
-        return [never, ...(down ? [...below, ...above] : [...above, ...below])]
+        const seen = (places: typeof below, y: number) =>
+          places.filter((p) => !hidden({ x, y }, { ...p, w, h }, group.bar, where))
+        const under = seen(below, candle.low)
+        const over = seen(above, candle.high)
+        return [never, ...(down ? [...under, ...over] : [...over, ...under])]
       },
-      leader: () => {
+      // To the end the label stands past, so that the line never runs through its own candle.
+      leader: (box) => {
         const at = end()
-        return at && { x: at.x, y: down ? at.candle.low : at.candle.high }
+        return at && { x: at.x, y: box.y < at.candle.high ? at.candle.high : at.candle.low }
       },
     }
   })
@@ -118,8 +160,10 @@ export function movesSummary(
   if (moves === null) return failed ? 'Sudden moves could not be loaded: none is marked.' : null
   const newest = moves[0]
   if (!newest) return null
-  const some = more ? `the newest ${moves.length} of this span` : `${moves.length} in this span`
-  return `Sudden move marks: ${some}, the newest ${moveWords(newest).toLowerCase()} at ${formatClock(newest.ended_at, now)}.`
+  // Of the span asked for, which is wider than the view: not all of them have a mark in it.
+  const around = 'in and around the time shown'
+  const some = more ? `the newest ${moves.length} of those ${around}` : `${moves.length} ${around}`
+  return `Sudden moves: ${some}, the newest ${moveWords(newest).toLowerCase()} at ${formatClock(newest.ended_at, now)}.`
 }
 
 /** The times a chart shows, in wide steps, so that a pan seldom asks again. */

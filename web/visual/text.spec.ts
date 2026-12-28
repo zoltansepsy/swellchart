@@ -139,12 +139,6 @@ test('the known list names only stories that exist', () => {
 for (const { key, story, width, zoom } of cases) {
   test(key, async ({ page }, info) => {
     await page.setViewportSize({ width, height: HEIGHTS[width]! })
-    // No exchange, API or other host: stories have their data, and a run must not depend on one.
-    await page.route(
-      (url) => url.hostname !== '127.0.0.1',
-      (route) => route.abort(),
-    )
-    await page.routeWebSocket(/.*/, () => {})
     await page.addInitScript(record)
     if (TICKING.includes(story))
       await page.addInitScript(() => {

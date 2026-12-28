@@ -5,7 +5,10 @@ import { useChart } from '@/features/chart/overlays/hooks'
 /** Keys that move the chart, and so the mark from under its card. */
 const MOVING = new Set(['ArrowLeft', 'ArrowRight', 'Home', 'End', '+', '-', '=', '_'])
 
-/** Closes a card pinned over the chart: Escape, a press outside, or a key that moves the chart. */
+/**
+ * Closes a card pinned over the chart: Escape, a press outside, a key that moves the chart, or the
+ * focus going to something else in the chart, so that two cards never lie on each other.
+ */
 export function useCardClose(
   holder: RefObject<HTMLDivElement | null>,
   open: boolean,
@@ -31,9 +34,17 @@ export function useCardClose(
       if (holder.current?.contains(target) || chart.chartElement().contains(target)) return
       close()
     }
+    const onFocus = (e: FocusEvent) => {
+      const target = e.target as Node
+      // Not the chart itself: the card stays while its keys are used there.
+      if (target === frame || target === chart.chartElement()) return
+      if (frame.contains(target) && !holder.current?.contains(target)) close()
+    }
+    document.addEventListener('focusin', onFocus, true)
     document.addEventListener('keydown', onKey, true)
     document.addEventListener('pointerdown', onDown, true)
     return () => {
+      document.removeEventListener('focusin', onFocus, true)
       document.removeEventListener('keydown', onKey, true)
       document.removeEventListener('pointerdown', onDown, true)
     }

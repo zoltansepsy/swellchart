@@ -46,6 +46,8 @@ function mount({
   tf = '1h' as Timeframe,
   instrument = BYBIT,
   answer = [200, movesPage(MOVES)] as [number, unknown],
+  bars = fixtureBars({ count: 200, tf, end: AS_OF }),
+  older = false,
 } = {}) {
   const asked: string[] = []
   vi.stubGlobal('fetch', async (input: URL | string) => {
@@ -56,7 +58,8 @@ function mount({
       headers: { 'content-type': 'application/json' },
     })
   })
-  const chart = realChart(tf, fixtureBars({ count: 200, tf, end: AS_OF }))
+  const chart = realChart(tf, bars)
+  chart.controller.setHasOlder(older)
   // What `PriceChart` says once the candles are drawn.
   chart.store.setState({ ready: true, dataKey: `${instrument}|${tf}` })
   const clicks = new Set<Click>()
@@ -69,15 +72,16 @@ function mount({
   const frame = document.createElement('div')
   frame.tabIndex = 0
   document.body.append(frame)
+  // Where `PriceChart` has it before the overlays mount; their listeners go on it.
+  frame.append(chart.controller.chart.chartElement())
   const view = render(
     <Providers>
       <ChartContext value={chart.context}>
         <MovesLayer instrument={instrument} />
       </ChartContext>
     </Providers>,
-    { container: frame },
+    { container: frame.appendChild(document.createElement('div')) },
   )
-  frame.append(chart.controller.chart.chartElement())
   cleanup = () => {
     view.unmount()
     chart.destroy()
@@ -95,7 +99,13 @@ function mount({
       clicks.forEach((h) => h({ point: { x: 1, y: 1 }, hoveredObjectId: hovered } as never)),
     )
   }
-  return { chart, set, asked, primitive, marked, click }
+  /** Whether the candle of a time is in the range the chart shows. */
+  const inView = (iso: string) => {
+    const index = chart.controller.timeToLogical(Date.parse(iso) / 1000 - 1)!
+    const range = chart.controller.chart.timeScale().getVisibleLogicalRange()!
+    return index >= range.from && index <= range.to
+  }
+  return { chart, set, asked, primitive, marked, click, inView, view }
 }
 
 const card = () => screen.queryByTestId('moves-card')
@@ -114,7 +124,7 @@ describe('MovesLayer', () => {
     const bar = chart.controller.loadedBars[groups[1]!.bar]!
     expect(bar.time).toBe(Date.parse('2026-12-21T12:00:00Z') / 1000)
     expect(summary(chart)).toMatch(
-      /^Sudden move marks: 4 in this span, the newest fell 1\.8% in 5 minutes at \d\d:02\.$/,
+      /^Sudden moves: 4 in and around the time shown, the newest fell 1\.8% in 5 minutes at \d\d:02\.$/,
     )
   })
 
@@ -202,8 +212,107 @@ describe('MovesLayer', () => {
     useMoveFocus.getState().set(move(1, '2024-01-01T00:00:00Z'))
     mount({ tf: '15m' })
     await waitFor(() =>
-      expect(useGapNotice.getState().text).toBe('This move is older than the loaded history.'),
+      expect(useGapNotice.getState().text).toBe(
+        'This move is older than the candles this chart can load.',
+      ),
     )
+    expect(card()).toBeNull()
+  })
+
+  // 800 bars of 15m, and 300 more before them that arrive as an older page.
+  const all = fixtureBars({ count: 1100, tf: '15m', end: AS_OF })
+  const recent = all.slice(300)
+  const early = move(1, new Date((all[100]!.time + 300) * 1000).toISOString())
+  const page = (m: ReturnType<typeof mount>, bars: typeof all) =>
+    act(() => m.chart.controller.setData(`${BYBIT}|15m`, bars, []))
+
+  it('scrolls the move into view', async () => {
+    const asked = move(2, new Date((recent[100]!.time + 300) * 1000).toISOString())
+    useMoveFocus.getState().set(asked)
+    const m = mount({ tf: '15m', bars: recent })
+    await waitFor(() => expect(card()).not.toBeNull())
+    expect(m.inView(asked.ended_at)).toBe(true)
+    expect(card()).not.toHaveTextContent('no candle')
+  })
+
+  it('loads an older page for the move, then opens its card', async () => {
+    useMoveFocus.getState().set(early)
+    const m = mount({ tf: '15m', bars: recent, older: true })
+    await waitFor(() =>
+      expect(m.chart.controller.chart.timeScale().getVisibleLogicalRange()!.from).toBeLessThan(1),
+    )
+    expect(card()).toBeNull()
+    expect(useMoveFocus.getState().move).toBe(early)
+    page(m, all)
+    await waitFor(() => expect(card()).not.toBeNull())
+    expect(m.inView(early.ended_at)).toBe(true)
+  })
+
+  it('stops going there when the user turns the wheel', async () => {
+    useMoveFocus.getState().set(early)
+    const m = mount({ tf: '15m', bars: recent, older: true })
+    await waitFor(() =>
+      expect(m.chart.controller.chart.timeScale().getVisibleLogicalRange()!.from).toBeLessThan(1),
+    )
+    fireEvent.wheel(m.chart.controller.chart.chartElement())
+    expect(useMoveFocus.getState().move).toBeNull()
+    page(m, all)
+    await act(() => new Promise((resolve) => setTimeout(resolve, 60)))
+    expect(card()).toBeNull()
+  })
+
+  it('goes back to where the user was when no older page holds the move', async () => {
+    const m = mount({ tf: '15m', bars: recent, older: true })
+    const time = m.chart.controller.chart.timeScale()
+    // Once the chart has set its first view.
+    await m.marked()
+    await act(() => new Promise((resolve) => setTimeout(resolve, 60)))
+    const before = time.getVisibleRange()
+    act(() => useMoveFocus.getState().set(early))
+    await waitFor(() => expect(time.getVisibleLogicalRange()!.from).toBeLessThan(1))
+    // The last page, which does not reach the move.
+    m.chart.controller.setHasOlder(false)
+    page(m, all.slice(200))
+    await waitFor(() => expect(useGapNotice.getState().text).not.toBeNull())
+    await waitFor(() => expect(time.getVisibleRange()).toEqual(before))
+  })
+
+  it('says when the chart has no candle for the move, and keeps its card', async () => {
+    const holed = recent.filter((_, i) => i < 95 || i > 105)
+    useMoveFocus.getState().set(move(2, new Date((recent[100]!.time + 300) * 1000).toISOString()))
+    mount({ tf: '15m', bars: holed })
+    await waitFor(() => expect(card()).not.toBeNull())
+    expect(card()).toHaveTextContent(
+      'The chart has no candle for the time of this move, so it is not marked.',
+    )
+  })
+
+  it('names the day of an old move when the span cannot be loaded', async () => {
+    const asked = move(2, new Date((recent[100]!.time + 300) * 1000).toISOString())
+    useMoveFocus.getState().set(asked)
+    mount({ tf: '15m', bars: recent, answer: [404, { detail: 'Not Found' }] })
+    await waitFor(() => expect(card()).not.toBeNull())
+    expect(card()).toHaveAccessibleName(/, \d+ \w{3} \d\d:\d\d$/)
+  })
+
+  it('says so when no move is in view', async () => {
+    const { marked, chart, primitive } = mount()
+    await marked()
+    act(() => chart.controller.chart.timeScale().setVisibleLogicalRange({ from: 0, to: 20 }))
+    await waitFor(() => expect(primitive().inView()).toEqual([]))
+    await userEvent.click(screen.getByRole('button', { name: 'Sudden moves in view' }))
+    expect(card()).toHaveAccessibleName('Sudden moves')
+    expect(card()).toHaveTextContent('No sudden move in view. Scroll the chart to find one.')
+  })
+
+  it('closes its card when the focus goes to something else in the chart', async () => {
+    const { marked, primitive, click, view } = mount()
+    await marked()
+    click(groupId(primitive().inView()[0]!))
+    expect(card()).not.toBeNull()
+    const other = document.createElement('button')
+    view.container.append(other)
+    act(() => other.focus())
     expect(card()).toBeNull()
   })
 })
@@ -227,10 +336,27 @@ describe('the marks', () => {
       // The first place is never taken, so that every other one gets the line.
       expect(never!.x).toBeNaN()
       expect(past(first!.y)).toBe(true)
-      expect(spot.leader!({ x: 0, y: 0, w: 1, h: 1 })).toEqual({ x: 400, y: end })
+      // To the end the label stands past.
+      expect(spot.leader!({ ...first!, w: 100, h: 18 })).toEqual({ x: 400, y: end })
       // Never a must, nor a mark that may lie on candles.
       expect([spot.must, spot.shortOver, spot.look]).toEqual([undefined, undefined, 'outline'])
     }
+  })
+
+  it('takes no place whose line runs through more than one other candle', () => {
+    // Candles 10 px apart; those to the right of the mark's reach far up and down.
+    const wall = {
+      x: (bar: number) => 400 + (bar - 1) * 10,
+      candle: (bar: number) => (bar > 1 ? { high: 0, low: 600 } : { high: 100, low: 200 }),
+      size: () => ({ width: 800, height: 600 }),
+    }
+    const mark = [{ bar: 1, marks: [{ at: AS_OF, move: MOVES[0]! }] }]
+    const open = moveSpots(mark, where)[0]!.places(100, 18)
+    const places = moveSpots(mark, wall)[0]!.places(100, 18)
+    expect(places.length).toBeLessThan(open.length)
+    // Straight above and below stay; nothing far to the right.
+    expect(places).toContainEqual(open[1])
+    expect(places.slice(1).every((p) => p.x <= 420)).toBe(true)
   })
 
   it('has no place off the pane', () => {

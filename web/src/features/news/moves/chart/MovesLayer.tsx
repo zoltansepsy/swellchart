@@ -1,4 +1,4 @@
-import type { Logical, UTCTimestamp } from 'lightweight-charts'
+import type { IRange, Logical, Time, UTCTimestamp } from 'lightweight-charts'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 
 import { useLayout } from '@/app/layout'
@@ -40,7 +40,12 @@ interface Open {
   beside: { left: number; right: number }
   /** Opened by key or from a screen: the card takes the focus. */
   keyboard: boolean
+  /** When it was opened: what "today" is while the span has no answer. */
+  at: string
+  note?: string
 }
+
+const NO_CANDLE = 'The chart has no candle for the time of this move, so it is not marked.'
 
 /** The times in view, told only when they leave their wide steps. */
 function useShownSpan(): Span | null {
@@ -73,6 +78,8 @@ function MovesOverlay({ instrument }: { instrument: string }) {
   const phone = useLayout().mode === 'phone'
   const query = useSpanMoves(useShownSpan())
   const data = query.data
+  // The same list while an answer holds the same moves, whatever its time of asking.
+  const list = data?.moves
   const primitive = useSeriesPrimitive(
     useMemo(() => new MovesPrimitive(controller, timeframe), [controller, timeframe]),
   )
@@ -94,12 +101,12 @@ function MovesOverlay({ instrument }: { instrument: string }) {
         }),
       )
     })
-    primitive.setMarks(toMarks(data?.moves ?? []))
+    primitive.setMarks(toMarks(list ?? []))
     return () => {
       stop()
       controller.labels.setSpots('moves', [])
     }
-  }, [primitive, data, controller, candles, chart, phone])
+  }, [primitive, list, controller, candles, chart, phone])
   useSummaryLine(
     'moves',
     movesSummary(
@@ -143,6 +150,7 @@ function MovesOverlay({ instrument }: { instrument: string }) {
           one: null,
           beside: besideOf(group.bar, id),
           keyboard,
+          at: new Date().toISOString(),
         },
       )
     },
@@ -178,6 +186,8 @@ function MovesOverlay({ instrument }: { instrument: string }) {
   /** Outlives the effect below, which ends when the focus is cleared. */
   const cardFrame = useRef(0)
   useEffect(() => () => cancelAnimationFrame(cardFrame.current), [])
+  /** Where the user was before older pages were loaded for the move. */
+  const origin = useRef<{ move: PriceMove; range: IRange<Time> | null; jumped: boolean }>(null)
   useEffect(() => {
     if (!focus) return
     const { set } = useMoveFocus.getState()
@@ -187,6 +197,10 @@ function MovesOverlay({ instrument }: { instrument: string }) {
     const attempt = () => {
       const state = store.getState()
       if (!state.ready || state.dataKey !== `${instrument}|${timeframe}` || !state.latest) return
+      if (origin.current?.move !== focus) {
+        const range = chart.timeScale().getVisibleRange()
+        origin.current = { move: focus, range, jumped: false }
+      }
       const reachable = ended >= state.latest.bar.time - MAX_LOADED_BARS * TF_SECONDS[timeframe]
       const result = revealBand(
         chart,
@@ -194,20 +208,29 @@ function MovesOverlay({ instrument }: { instrument: string }) {
         { from: ended as UTCTimestamp },
         reachable && controller.canLoadOlder,
       )
-      if (result === 'older') return
+      if (result === 'older') {
+        origin.current.jumped = true
+        return
+      }
       set(null)
       if (result === 'unreachable') {
-        useGapNotice.getState().set('This move is older than the loaded history.')
+        const { range, jumped } = origin.current
+        if (jumped && range) chart.timeScale().setVisibleRange(range)
+        useGapNotice.getState().set('This move is older than the candles this chart can load.')
         return
       }
       // A frame later: the mark's place after the scroll.
       cardFrame.current = requestAnimationFrame(() => {
+        const newest = store.getState().latest?.bar.time
+        const missing = primitive.barAt(ended) === null && newest !== undefined && newest > ended
         const group = primitive.inView().find((g) => g.marks.some((m) => m.move.id === focus.id))
         setOpen({
           moves: [focus],
           one: null,
           beside: besideOf(primitive.barAt(ended), group ? groupId(group) : null),
           keyboard: true,
+          at: new Date().toISOString(),
+          note: missing ? NO_CANDLE : undefined,
         })
       })
     }
@@ -252,8 +275,9 @@ function MovesOverlay({ instrument }: { instrument: string }) {
             const seen = primitive.inView().flatMap((g) => g.marks.map((m) => m.move))
             // Newest first, as in a mark's own card.
             seen.sort((a, b) => Date.parse(b.ended_at) - Date.parse(a.ended_at))
-            if (seen.length > 0)
-              setOpen({ moves: seen, one: null, beside: { left: 0, right: 0 }, keyboard: true })
+            const beside = { left: 0, right: 0 }
+            const at = new Date().toISOString()
+            setOpen({ moves: seen, one: null, beside, keyboard: true, at })
           }}
         >
           Sudden moves in view
@@ -264,8 +288,8 @@ function MovesOverlay({ instrument }: { instrument: string }) {
           moves={moves}
           one={moves.find((m) => m.id === open.one) ?? null}
           onOpen={(move) => setOpen({ ...open, one: move?.id ?? null, keyboard: true })}
-          // Before the span's answer has come, the move shown is its own day.
-          asOf={data?.as_of ?? moves[0]!.ended_at}
+          asOf={data?.as_of ?? open.at}
+          note={open.note}
           style={phone ? null : style(open.beside)}
           focus={open.keyboard}
           onClose={close}

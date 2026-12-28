@@ -17,6 +17,8 @@ interface Props {
   one: PriceMove | null
   onOpen: (move: PriceMove | null) => void
   asOf: string
+  /** What the chart could not do for the move shown. */
+  note?: string
   /** Where the card stands beside its mark; null: a sheet, as on a phone. */
   style: CSSProperties | null
   focus: boolean
@@ -24,7 +26,7 @@ interface Props {
 }
 
 /** The card of a move's mark. A group lists its moves; "Open" goes to one. */
-export function MovesCard({ moves, one, onOpen, asOf, style, focus, onClose }: Props) {
+export function MovesCard({ moves, one, onOpen, asOf, note, style, focus, onClose }: Props) {
   const instruments = useInstruments().data ?? []
   const card = useRef<HTMLDivElement>(null)
   const move = one ?? (moves.length === 1 ? moves[0]! : null)
@@ -32,7 +34,8 @@ export function MovesCard({ moves, one, onOpen, asOf, style, focus, onClose }: P
     if (focus) card.current?.focus()
   }, [focus, move])
   const when = (m: PriceMove) => timeNear(m.ended_at, asOf)
-  const title = move ? `${moveWords(move)}, ${when(move)}` : `${moves.length} sudden moves`
+  const several = moves.length === 0 ? 'Sudden moves' : `${moves.length} sudden moves`
+  const title = move ? `${moveWords(move)}, ${when(move)}` : several
 
   const body: ReactNode = (
     <div className="flex flex-col gap-2">
@@ -47,7 +50,10 @@ export function MovesCard({ moves, one, onOpen, asOf, style, focus, onClose }: P
           All {moves.length} moves
         </Button>
       )}
-      {move ? (
+      {note && <p className="text-xs">{note}</p>}
+      {moves.length === 0 ? (
+        <p>No sudden move in view. Scroll the chart to find one.</p>
+      ) : move ? (
         <MoveBody
           key={move.id}
           move={move}

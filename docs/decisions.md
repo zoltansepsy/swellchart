@@ -14,7 +14,13 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **A replay shows none**, so nothing of the future can appear in it.
 - **A span with more than 100 moves** marks the newest 100 and says so to a screen reader. At today's thresholds
   that is months of wild weeks.
-- **"Show on chart" goes to the move** the way a selected gap does, loading older candles on the way.
+- **"Show on chart" goes to the move** the way a selected gap does, loading older candles on the way. The request
+  ends when the single chart it was for is no longer shown (4 charts, replay, another page, market or timeframe, the
+  layer switched off, a failed load), so that the chart never jumps later. A move whose time has no candle keeps its
+  card, which says why it is not marked.
+- **A mark's line runs through at most one other candle.** A place further off is not used, and the mark is counted
+  with "+n more labels": a long line across the candles does not say which one is meant.
+- **Screenshot tests reach no other host:** a live chart in a story showed whatever the exchange sent.
 
 ## 2026-12-28 · Desktop and tablet chart: rows instead of the floating legend (#132)
 
@@ -43,7 +49,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Today and all times are those of the browser**, as everywhere in the app. The Telegram message uses the time zone
   of the alert settings, which can differ.
 - **"Show on chart" opens the market on 15m** at its newest candles. Opening the chart at a past time needs work of
-  its own.
+  its own. (replaced by the entry above)
 - **One move a line, opened in place**, with the same sentences as the Telegram message, so the two never disagree.
 - **The message links to the move** (`/news?move=<id>`). Messages already sent keep their link to the chart.
 

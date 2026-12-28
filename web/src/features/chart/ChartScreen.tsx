@@ -21,6 +21,7 @@ import { useGapNotice } from '@/features/gaps/notice'
 import { useInstruments } from '@/features/instruments/instruments'
 import { NewsLayer } from '@/features/news/chart/NewsLayer'
 import { MovesLayer } from '@/features/news/moves/chart/MovesLayer'
+import { useMoveFocusEnds } from '@/features/news/moves/focus'
 import { liveSourceFor } from '@/features/prices/sources'
 import { replayActiveFor, useReplay } from '@/features/mtf/replay/replayStore'
 import { useLiveCandles } from '@/features/prices/useLiveCandles'
@@ -105,6 +106,12 @@ export function ChartScreen() {
   const scenarios = useChartScenarios(instrument?.key ?? null, timeframe, {
     enabled: showScenarios && !special,
   })
+
+  useMoveFocusEnds(
+    key,
+    timeframe,
+    special || !showMoves || candles.status === 'error' || candles.olderError !== null,
+  )
 
   // Replay ends with the instrument it started on, and when this screen goes away.
   const lastKey = useRef(key)
