@@ -42,7 +42,8 @@ def add_move_job(
 ) -> None:
     store = store or get_move_store()
     news = news or get_news_store()
-    job = MoveJob(reader or get_market_reader(), store, news, clock)
+    reader = reader or get_market_reader()
+    job = MoveJob(reader, store, news, clock)
     token = env.telegram_bot_token if env else None
     messages = None
     if env is not None and token is not None and token.get_secret_value():
@@ -50,6 +51,7 @@ def add_move_job(
             alerts or PostgresAlertStore(),
             store,
             news,
+            reader,
             web_url=env.web_app_url or None,
             clock=clock,
             releases=releases_now(get_release_store(), load_analysis_settings),

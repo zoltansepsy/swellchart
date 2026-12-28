@@ -9,12 +9,19 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Few, because moves come in bunches:** one an hour, since the moves of a wild hour are one story, with one more for a
   move at least twice as large as the last one told; five a UTC day, the fifth saying so. Fixed, not settings, until
   somebody needs another number.
-- **Late is worse than nothing:** nothing in quiet hours or for a move 10 minutes old, and none of it is kept for later.
+- **Late is worse than nothing:** nothing in quiet hours or for a move 10 minutes old. A move held back by the hourly
+  limit can still go out within those 10 minutes.
 - **Only what left or waits counts** towards the limits: a message that failed or was dropped does not use one up.
 - **The member's own time zone,** like every other message.
 - **Tree News in the topic alerts is a switch of its own** (`news_tree`), off: posts are fast and anyone may be wrong.
   The same words choose the topics and the same hourly limit holds. A post is named as somebody's: `Post by @handle`.
-- **Nothing in a headline becomes a link or a mention,** in the move and the news messages alike.
+- **Nothing in a headline becomes tappable,** in the move and the news messages alike: no address, @name, hashtag,
+  cashtag or bot command (`/stop` in a headline would unlink whoever tapped it).
+- **One article, one alert,** also when it arrives from its own site and from Tree News: the same title or link is not
+  told twice in 24 hours.
+- **A move's message opens the chart** until there is a list of moves. The `news_tree` switch waits for a news list
+  that knows Tree News.
+- **`news tree-forget` also blanks what alerts hold of Tree News;** messages in Telegram chats stay.
 
 ## 2026-12-27 · The total market cap screen, and faults of its source (#142)
 

@@ -6,7 +6,7 @@ has the feeds alone). Alert text never reaches the log."""
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -18,10 +18,12 @@ from swellchart.alerts.quiet import in_quiet_hours
 from swellchart.alerts.store import AlertStore
 from swellchart.db import why
 from swellchart.domain import AlertType, NewsSource, NewsTopic
+from swellchart.moves.headlines import title_words
 from swellchart.news.model import IMPORTANT, Marked
 from swellchart.news.sources import FEEDS, OFFICIAL
 from swellchart.news.store import NewsStore
 from swellchart.news.text import alert
+from swellchart.news.tree.parse import without_tracking
 from swellchart.settings import AlertSettings
 
 log = logging.getLogger("swellchart.worker")
@@ -29,6 +31,9 @@ log = logging.getLogger("swellchart.worker")
 # How long after a headline was received it can still be sent.
 WINDOW = timedelta(minutes=10)
 HOUR = timedelta(hours=1)
+# One article can arrive twice, from its own site and from Tree News, in either order: a title or a
+# link a member was told this long ago is not sent again.
+SAME_STORY = timedelta(hours=24)
 # An edit is sent only this soon after its article came out.
 FRESH_EDIT = timedelta(hours=1)
 BRIEF_SHOWN = 5
@@ -68,6 +73,32 @@ def wanted_topics(s: AlertSettings) -> frozenset[NewsTopic]:
 def _key(m: Marked) -> str:
     # By item: a later edit of it sends nothing new.
     return f"news:{m.headline.first.id}"
+
+
+def _story(m: Marked) -> dict[str, str]:
+    """What tells that two items are one; stored with the alert."""
+    latest = m.headline.latest
+    story = {"title": " ".join(title_words(latest.title)), "source": m.version.source.value}
+    if latest.link:
+        story["link"] = without_tracking(latest.link)
+    return story
+
+
+def _untold(found: Sequence[Marked], told: Sequence[Mapping[str, str]]) -> list[Marked]:
+    """Those of `found`, in order, that are no story the member was told and no story of an
+    earlier one of them."""
+    titles = {t.get("title") for t in told}
+    links = {t.get("link") for t in told}
+    kept = []
+    for m in found:
+        story = _story(m)
+        link = story.get("link")
+        if story["title"] in titles or (link and link in links):
+            continue
+        titles.add(story["title"])
+        links.add(link)
+        kept.append(m)
+    return kept
 
 
 class NewsAlertJob:
@@ -146,6 +177,9 @@ class NewsAlertJob:
         )
         if room <= 0 or not fresh:
             return 0
+        fresh = _untold(fresh, self._alerts.news_told(member.user_id, now - SAME_STORY))
+        if not fresh:
+            return 0
         chosen = fresh[:room]
         drafts = [self._draft(member, m, now, tz, last=i == room - 1) for i, m in enumerate(chosen)]
         return self._alerts.commit_news_alerts(drafts, now)
@@ -168,4 +202,5 @@ class NewsAlertJob:
             feeds=(),
             deliver_after=now,
             held=False,
+            payload=_story(m),
         )

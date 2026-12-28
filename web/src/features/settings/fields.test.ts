@@ -22,8 +22,9 @@ const specs = [
   // Hidden for now, and checked like the others.
   ...(SHOW_VIEW_SETTING ? [] : [VIEW_FIELD]),
 ]
-/** Settings the app writes by itself. */
-const WITHOUT_FIELD = ['display.seen']
+/** Settings the app writes by itself, and `news_tree`, whose switch comes when the news list
+ * knows Tree News. */
+const WITHOUT_FIELD = ['display.seen', 'alerts.news_tree']
 const specOf = (path: string): FieldSpec => specs.find((s) => s.path === path)!
 
 const ctx: ParseContext = {

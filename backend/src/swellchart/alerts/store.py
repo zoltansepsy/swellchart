@@ -136,6 +136,11 @@ class AlertStore(Protocol):
         after `since`."""
         ...
 
+    def news_told(self, user_id: UUID, since: datetime) -> list[dict[str, str]]:
+        """What was stored with the member's news alerts made after `since`, of those sent or
+        still to be sent."""
+        ...
+
     def commit_news_alerts(self, drafts: Sequence[AlertDraft], now: datetime) -> int:
         """Queues the news alerts, in one transaction; one stored before is not stored again."""
         ...
@@ -704,6 +709,14 @@ class PostgresAlertStore:
                 [user_id, since],
             ).fetchone()
         return {key for (key,) in stored}, int(row[0]) if row else 0
+
+    def news_told(self, user_id: UUID, since: datetime) -> list[dict[str, str]]:
+        rows = self._rows(
+            "select payload from alert where user_id = %s and type = 'news' "
+            "and created_at > %s and status in ('pending', 'sending', 'sent')",
+            [user_id, since],
+        )
+        return [r[0] or {} for r in rows]
 
     def commit_news_alerts(self, drafts: Sequence[AlertDraft], now: datetime) -> int:
         with exact_connection(self._pool()) as conn, conn.transaction():

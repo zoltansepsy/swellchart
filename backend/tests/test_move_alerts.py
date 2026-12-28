@@ -6,20 +6,24 @@ from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
+from urllib.parse import quote
 from uuid import UUID
 
 import pytest
+from apscheduler.schedulers.background import BackgroundScheduler
 
 from swellchart.domain import AlertStatus, AlertType, NewsKind, ReleaseEvent
+from swellchart.env import Env
 from swellchart.moves.alerts import MoveAlertJob
-from swellchart.moves.messages import LAST_TODAY, NO_HEADLINE, NOT_CONNECTED
+from swellchart.moves.messages import NO_HEADLINE, NOT_CONNECTED, NOT_IN_USE, usual_line
 from swellchart.moves.rule import Direction, Move
 from swellchart.moves.store import MemoryMoveStore
 from swellchart.news.store import MemoryNewsStore
 from swellchart.releases.model import Release
+from swellchart.worker import move_jobs
 from tests.alert_fakes import MemoryAlertStore
 from tests.conftest import ADMIN_ID, TRADER_ID
-from tests.data_fakes import BYBIT
+from tests.data_fakes import BYBIT, MemoryCandleStore
 from tests.news_fakes import NOW
 from tests.test_news_store import pushed
 
@@ -79,6 +83,7 @@ class World:
             self.alerts,
             self.moves,
             self.news,
+            MemoryCandleStore(),
             web_url=WEB,
             clock=lambda: self.now,
             releases=lambda now: self.near,
@@ -107,11 +112,11 @@ def test_the_message_with_headlines() -> None:
     assert world.run() == 0  # once per move
     assert world.texts() == [
         "<b>Bitcoin fell 1.8% in 5 minutes (11:54 to 11:59 UTC), to 86,400.</b>\n"
-        "Usual for this hour: about 0.2% in 5 minutes.\n"
+        "Usual for this hour: about 0.2% within any 5 minutes.\n"
         "Published around that time:\n"
         "11:55 UTC · Post by @⁠example: &quot;A large exchange halts withdrawals&quot;\n"
         "Close in time does not prove the cause. Context, not a signal.\n"
-        f'<a href="{WEB}/news">Open in Swellchart</a>'
+        f'<a href="{WEB}/chart?instrument={quote(BYBIT.key, safe="")}">Open in Swellchart</a>'
     ]
     (row,) = world.alerts.rows
     assert row.draft.type is AlertType.PRICE_MOVE
@@ -126,7 +131,8 @@ def test_without_headlines_and_without_tree(tree: bool | None) -> None:
     (text,) = world.texts()
     assert "(12:54 to 12:59 CET)" in text
     assert f"\n{NO_HEADLINE}\n" in text
-    assert (NOT_CONNECTED in text) is (tree is not True)
+    assert (NOT_CONNECTED in text) is (tree is False)
+    assert (NOT_IN_USE in text) is (tree is None)
     assert text.count("Context, not a signal.") == 1
     assert "prove the cause" not in text
 
@@ -145,9 +151,33 @@ def test_three_headlines_and_nothing_that_becomes_a_link() -> None:
     assert text.count("Post by") == 3
     assert "Fourth" not in text  # the three nearest the start of the move
     line = next(s for s in text.split("\n") if "Claim" in s)
-    assert "&lt;b&gt;Claim&lt;/b&gt;" in line
-    assert "http:⁠//evil.⁠example/x &amp; &quot;@⁠admin&quot; *now* _here_" in line
+    assert "&lt;b&gt;Claim&lt;/\u2060b&gt;" in line
+    assert "http:⁠//⁠evil.⁠example/x &amp; &quot;@⁠admin&quot; *now* _here_" in line
     assert "<" not in line
+
+
+@pytest.mark.parametrize(
+    ("zone", "end"), [("Europe/Budapest", "01:00"), ("America/New_York", "19:00")]
+)
+def test_the_fifth_names_the_end_of_the_day_in_the_members_time(zone: str, end: str) -> None:
+    world = World(timezone=zone)
+    for _ in range(5):
+        world.happen()
+        world.run()
+        world.later(minutes=61)
+    assert (
+        f"No more messages about sudden moves until {end} (your time). The app goes on "
+        in (world.texts()[-1])
+    )
+
+
+@pytest.mark.parametrize(
+    ("usual", "said"),
+    [(0.0004, "less than 0.1%"), (0.0005, "about 0.1%"), (0.002, "about 0.2%")],
+)
+def test_the_usual_size(usual: float, said: str) -> None:
+    line = usual_line(replace(move(NOW), usual=usual))
+    assert line == f"Usual for this hour: {said} within any 5 minutes."
 
 
 def test_the_release_line() -> None:
@@ -206,7 +236,8 @@ def test_five_a_day_and_the_fifth_says_so() -> None:
         world.happen()
         assert world.run() == 1
         world.later(minutes=61)
-    assert [LAST_TODAY in t for t in world.texts()] == [False] * 4 + [True]
+    end = "No more messages about sudden moves until 00:00 (your time)."
+    assert [end in t for t in world.texts()] == [False] * 4 + [True]
     world.happen(0.2)
     assert world.run() == 0
     world.later(hours=12)  # past midnight UTC
@@ -263,3 +294,39 @@ def test_news_alerts_take_tree_only_when_asked() -> None:
             (text,) = world.texts()
             assert "Post by @⁠example: &quot;Spot ETF @⁠someone&quot;" in text
             assert "Tree News, received" in text
+
+
+@pytest.mark.parametrize(
+    ("token", "search_fails", "queued"),
+    [("123:abc", False, 1), ("", False, 0), ("123:abc", True, 1)],
+)
+def test_the_job_of_the_worker(
+    monkeypatch: pytest.MonkeyPatch, token: str, search_fails: bool, queued: int
+) -> None:
+    world = World()
+
+    class Search:
+        def __init__(self, *args: Any) -> None: ...
+
+        def run(self) -> None:
+            if search_fails:
+                raise RuntimeError("no candles")
+            world.happen()
+
+    if search_fails:
+        world.happen()  # found by an earlier run
+    monkeypatch.setattr(move_jobs, "MoveJob", Search)
+    monkeypatch.setattr(move_jobs, "releases_now", lambda *args: lambda now: ())
+    scheduler = BackgroundScheduler(timezone="UTC")
+    move_jobs.add_move_job(
+        scheduler,
+        clock=lambda: world.now,
+        reader=MemoryCandleStore(),
+        store=world.moves,
+        news=world.news,
+        env=Env(_env_file=None, telegram_bot_token=token),
+        alerts=world.alerts,
+    )
+    [job] = scheduler.get_jobs()
+    job.func()
+    assert len(world.alerts.rows) == queued

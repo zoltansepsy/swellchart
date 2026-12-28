@@ -725,6 +725,17 @@ class MemoryAlertStore:
         stored = {r.draft.dedupe_key for r in mine} & set(keys)
         return stored, sum(r.created_at > since for r in mine)
 
+    def news_told(self, user_id: UUID, since: datetime) -> list[dict[str, str]]:
+        told = (AlertStatus.PENDING, AlertStatus.SENDING, AlertStatus.SENT)
+        return [
+            dict(r.draft.payload or {})
+            for r in self.rows
+            if r.draft.user_id == user_id
+            and r.draft.type is AlertType.NEWS
+            and r.created_at > since
+            and r.status in told
+        ]
+
     def commit_news_alerts(self, drafts: Sequence[AlertDraft], now: datetime) -> int:
         self._boom("commit_news_alerts")
         stored = {

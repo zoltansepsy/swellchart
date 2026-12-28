@@ -9,14 +9,6 @@ import { likelihoodHint } from './likelihoodHint'
 /** When the likelihood limits are looked at again (docs/decisions.md). */
 const REVISIT_LIMIT = 'Revisit once 30 plans have closed on both sides'
 
-const NEWS_TOPICS = [
-  'alerts.news_hack_outage',
-  'alerts.news_etf',
-  'alerts.news_regulation',
-  'alerts.news_macro',
-  'alerts.news_exchange',
-] as const
-
 export const RISK_PAGE: FormPage = {
   id: 'risk',
   label: 'Risk and sizing',
@@ -371,19 +363,19 @@ export const ALERTS_PAGE: FormPage = {
           kind: 'toggle',
         },
         {
-          path: 'alerts.news_tree',
-          label: 'Use fast news (Tree) in news alerts',
-          help: 'Also headlines from Tree News on the topics switched on above. They arrive within seconds; a post may be wrong.',
-          kind: 'toggle',
-          enabledWhen: (get) => NEWS_TOPICS.some((path) => get(path) === true),
-        },
-        {
           path: 'alerts.news_per_hour',
           label: 'At most per hour',
           kind: 'integer',
           ge: 1,
           le: 20,
-          enabledWhen: (get) => NEWS_TOPICS.some((path) => get(path) === true),
+          enabledWhen: (get) =>
+            [
+              'alerts.news_hack_outage',
+              'alerts.news_etf',
+              'alerts.news_regulation',
+              'alerts.news_macro',
+              'alerts.news_exchange',
+            ].some((path) => get(path) === true),
         },
       ],
     },

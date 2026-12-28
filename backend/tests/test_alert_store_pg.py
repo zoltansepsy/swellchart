@@ -29,6 +29,10 @@ from swellchart.alerts.model import (
 )
 from swellchart.alerts.store import PostgresAlertStore
 from swellchart.domain import ROAD_MAP_ALERTS, AlertReason, AlertStatus, AlertType
+from swellchart.moves.rule import Direction, Move
+from swellchart.moves.store import PostgresMoveStore
+from swellchart.news.store import PostgresNewsStore
+from tests.test_news_store import pushed
 
 URL = os.environ.get("SWELLCHART_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="SWELLCHART_TEST_DATABASE_URL is not set")
@@ -731,3 +735,64 @@ def test_messages_about_moves(world: World) -> None:
     # By the age of the move, not of the message.
     assert after["price_move:2"] is AlertStatus.EXPIRED
     assert after["price_move:1"] is not AlertStatus.EXPIRED
+
+
+def test_what_was_told_as_news_and_what_tree_forget_leaves(world: World) -> None:
+    store, who = world.store, world.trader
+    news, moves = PostgresNewsStore(world.pool), PostgresMoveStore(world.pool)
+    run(world.pool, "delete from price_move")
+    run(world.pool, "delete from news_headline")
+    news.save_pushed([replace(pushed("a", "Secretword"), author="example")])
+    item = one(world.pool, "select id from news_headline where source = 'tree'")
+    move = Move(Direction.DOWN, 5, NOW - timedelta(minutes=5), NOW, 100.0, 98.0, 0.02, 0.001, 0.01)
+    number = moves.add(
+        world.instrument,
+        move,
+        detected_at=NOW,
+        tree_connected=True,
+        headline_ids=[item],
+    )
+    told = draft(who, key=f"news:{item}", type=AlertType.NEWS)
+    told = replace(told, message="Secretword", summary="Secretword")
+    told = replace(told, payload={"title": "secretword", "link": "l", "source": "tree"})
+    assert store.commit_news_alerts([told], NOW) == 1
+    assert store.news_told(who, NOW - timedelta(hours=24)) == [told.payload]
+    about = replace(
+        move_draft(who, f"price_move:{number}", NOW), summary="The move", message="Secretword"
+    )
+    assert store.commit_move_alerts([about], NOW) == 1
+    alert_id = one(world.pool, "select id from alert where user_id = %s and type = 'news'", [who])
+    event_id = one(
+        world.pool,
+        "insert into event (type, ref_id, user_id, payload) values ('alert', 'x', %s, %s) "
+        "returning id",
+        [
+            who,
+            Jsonb(
+                {
+                    "kind": "sent",
+                    "count": 1,
+                    "alert_ids": [alert_id],
+                    "summary": "Sent to Telegram: Secretword",
+                }
+            ),
+        ],
+    )
+    world.events.append(event_id)
+
+    assert news.forget() == 1
+    with world.pool.connection() as conn:
+        rows = conn.execute(
+            "select type, message, summary, status, reason, payload ? 'title' "
+            "from alert where user_id = %s order by id",
+            [who],
+        ).fetchall()
+    gone = "A Tree News headline, removed"
+    assert rows == [
+        ("news", gone, gone, "expired", "outdated", False),
+        ("price_move", "The move", "The move", "pending", None, False),
+    ]
+    assert one(world.pool, "select payload ->> 'summary' from event where id = %s", [event_id]) == (
+        f"Sent to Telegram: {gone}"
+    )
+    run(world.pool, "delete from price_move")
