@@ -236,7 +236,12 @@ describe('what the levels say to a grid head', () => {
   }
 
   // A count whose wave has touched no target yet: only the last close decides.
-  const area = (n: number) => ({ zone: [n, n + 1] as [number, number], basis: [], strength: 1, confluence: [] })
+  const area = (n: number) => ({
+    zone: [n, n + 1] as [number, number],
+    basis: [],
+    strength: 1,
+    confluence: [],
+  })
   const up: Scenario = {
     ...highlighted,
     direction: 'up',

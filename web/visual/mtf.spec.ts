@@ -179,7 +179,7 @@ test('swiping the strip left moves to the next higher timeframe', async ({ page 
 for (const width of [1056, 1280, 1440]) {
   test(`grid charts keep their height under the pointer at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 })
-    await openStory(page, 'chart-timeframe-grid--default', 'dark', 'standard')
+    await openStory(page, 'chart-timeframe-grid--default')
     await charts(4)(page)
     const heights = () =>
       page
