@@ -13,13 +13,16 @@ import {
   thinOut,
   type CurvePoint,
 } from '@/features/backtests/report/curve'
+import { TIMES_RISK } from '@/features/backtests/words'
 import { dayText, rText, countText } from '@/lib/backtests'
 import { TEST_START } from '@/lib/calibration'
 
-const MARGIN = { top: 20, right: 16, bottom: 28, left: 48 }
+const MARGIN = { top: 20, right: 16, bottom: 44, left: 60 }
 const DAY_MS = 86_400_000
 /** Width the label "range ends" needs left of its line. */
-const END_LABEL_ROOM = 60
+const END_LABEL_ROOM = 74
+/** Room a date on the axis needs. */
+const TICK_ROOM = 44
 
 /** Ticks at the start of each year, or quarter for a short range. */
 function timeTicks(start: number, end: number): { value: number; label: string }[] {
@@ -97,7 +100,10 @@ export function RCurveChart({ points, start, end, missingMonths, height }: RCurv
   })
   const split = Date.parse(TEST_START)
   const testLine = split > from && split < to ? at(split) : null
-  const ticks = timeTicks(from, to)
+  const all = timeTicks(from, to)
+  // Every second or third date where there is no room for all.
+  const every = Math.max(1, Math.ceil((all.length * TICK_ROOM) / Math.max(TICK_ROOM, inner.w)))
+  const ticks = all.filter((_, i) => i % every === 0)
   // The line stays level up to the end of the range, when no trade closed that late.
   const level: CurvePoint = {
     t: rangeEnd,
@@ -113,7 +119,7 @@ export function RCurveChart({ points, start, end, missingMonths, height }: RCurv
   ]
   const shown = hover ?? points.at(-1) ?? null
   const readout = shown
-    ? `${dayText(shown.t)}: ${rText(shown.total)} after ${countText(shown.n, 'closed trade')}`
+    ? `${dayText(shown.t)}: ${rText(shown.total)} times the risk after ${countText(shown.n, 'closed trade')}`
     : ''
 
   const move = (event: PointerEvent<SVGRectElement>) => {
@@ -158,7 +164,7 @@ export function RCurveChart({ points, start, end, missingMonths, height }: RCurv
       <div ref={ref} className="w-full">
         {width > 0 && (
           <svg role="img" aria-labelledby={`${titleId} ${descId}`} width={width} height={height}>
-            <title id={titleId}>Running total of R</title>
+            <title id={titleId}>Running total in times the risk</title>
             <desc id={descId}>{curveSentence(points, rangeEnd)}</desc>
             <Group left={MARGIN.left} top={MARGIN.top}>
               {testLine !== null && (
@@ -182,13 +188,13 @@ export function RCurveChart({ points, start, end, missingMonths, height }: RCurv
                     x={testLine - 4}
                     y={-6}
                     textAnchor="end"
-                    fontSize={10}
+                    fontSize={12}
                     className="fill-muted-foreground"
                   >
                     before 2025
                   </text>
-                  <text x={testLine + 4} y={-6} fontSize={10} className="fill-muted-foreground">
-                    {inner.w - testLine > 110 ? '2025 on: test years' : 'test years'}
+                  <text x={testLine + 4} y={-6} fontSize={12} className="fill-muted-foreground">
+                    {inner.w - testLine > 130 ? '2025 on: test years' : 'test years'}
                   </text>
                 </g>
               )}
@@ -206,12 +212,12 @@ export function RCurveChart({ points, start, end, missingMonths, height }: RCurv
                       className="fill-muted"
                       opacity={0.8}
                     />
-                    {size >= 44 && (
+                    {size >= 56 && (
                       <text
                         x={left + size / 2}
                         y={12}
                         textAnchor="middle"
-                        fontSize={10}
+                        fontSize={12}
                         className="fill-muted-foreground"
                       >
                         no data
@@ -234,7 +240,7 @@ export function RCurveChart({ points, start, end, missingMonths, height }: RCurv
                     x={at(rangeEnd) + (at(rangeEnd) < END_LABEL_ROOM ? 4 : -4)}
                     y={inner.h - 6}
                     textAnchor={at(rangeEnd) < END_LABEL_ROOM ? 'start' : 'end'}
-                    fontSize={10}
+                    fontSize={12}
                     className="fill-muted-foreground"
                   >
                     range ends
@@ -242,35 +248,54 @@ export function RCurveChart({ points, start, end, missingMonths, height }: RCurv
                 </g>
               )}
               <line x1={0} x2={inner.w} y1={y(0)} y2={y(0)} className="stroke-border" />
-              <AxisLeft
-                scale={y}
-                numTicks={5}
-                tickFormat={(v) => `${Number(v)}R`}
-                hideAxisLine
-                hideTicks
-                tickLabelProps={{
-                  className: 'fill-muted-foreground',
-                  fontSize: 10,
-                  textAnchor: 'end',
-                  dx: -4,
-                  dy: 3,
-                }}
-              />
-              <AxisBottom
-                top={inner.h}
-                scale={x}
-                tickValues={ticks.map((t) => new Date(t.value))}
-                tickFormat={(v) => ticks.find((t) => t.value === +v)?.label ?? ''}
-                stroke="currentColor"
-                tickStroke="currentColor"
-                tickClassName="text-border"
-                axisClassName="text-border"
-                tickLabelProps={{
-                  className: 'fill-muted-foreground',
-                  fontSize: 10,
-                  textAnchor: 'middle',
-                }}
-              />
+              <g data-axis>
+                <text
+                  transform={`translate(-48, ${inner.h / 2}) rotate(-90)`}
+                  textAnchor="middle"
+                  fontSize={12}
+                  className="fill-muted-foreground"
+                >
+                  Total, {TIMES_RISK}
+                </text>
+                <text
+                  x={inner.w / 2}
+                  y={inner.h + 38}
+                  textAnchor="middle"
+                  fontSize={12}
+                  className="fill-muted-foreground"
+                >
+                  Date the trade closed
+                </text>
+                <AxisLeft
+                  scale={y}
+                  numTicks={5}
+                  tickFormat={(v) => String(Number(v))}
+                  hideAxisLine
+                  hideTicks
+                  tickLabelProps={{
+                    className: 'fill-muted-foreground',
+                    fontSize: 12,
+                    textAnchor: 'end',
+                    dx: -4,
+                    dy: 3,
+                  }}
+                />
+                <AxisBottom
+                  top={inner.h}
+                  scale={x}
+                  tickValues={ticks.map((t) => new Date(t.value))}
+                  tickFormat={(v) => ticks.find((t) => t.value === +v)?.label ?? ''}
+                  stroke="currentColor"
+                  tickStroke="currentColor"
+                  tickClassName="text-border"
+                  axisClassName="text-border"
+                  tickLabelProps={{
+                    className: 'fill-muted-foreground',
+                    fontSize: 12,
+                    textAnchor: 'middle',
+                  }}
+                />
+              </g>
               {segments(drawn).map((segment, i) => (
                 <LinePath
                   key={i}
@@ -314,7 +339,7 @@ export function RCurveChart({ points, start, end, missingMonths, height }: RCurv
           </svg>
         )}
       </div>
-      <figcaption className="sr-only">Running total of R</figcaption>
+      <figcaption className="sr-only">Running total in times the risk</figcaption>
     </figure>
   )
 }

@@ -22,8 +22,8 @@ export function ProgressBar({ value, label, className }: ProgressBarProps) {
       <span aria-hidden className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
         <span className="block h-full rounded-full bg-primary" style={{ width: `${percent}%` }} />
       </span>
-      <span aria-hidden className="price w-9 text-right text-xs text-muted-foreground">
-        {percent}%
+      <span aria-hidden className="price w-20 text-right text-xs text-muted-foreground">
+        {percent}% done
       </span>
     </span>
   )

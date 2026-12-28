@@ -13,14 +13,14 @@ export function levelRange({ low, high }: { low: number; high: number }): string
   return low === high ? levelPrice(low) : `${levelPrice(low)}–${levelPrice(high)}`
 }
 
-/** "2 of 5 counts agree · 45% of relative likelihood". */
+/** "2 of 5 counts agree, together 45% of the ranking". */
 export function timeframeText(view: TimeframeView): string {
   if (view.counts === 0) return 'No counts stored'
   const counts = view.counts === 1 ? '1 count' : `${view.counts} counts`
   const agree = view.agreeing.length
   if (agree === 0) return `None of ${counts} ${view.counts === 1 ? 'agrees' : 'agree'}`
   const share = likelihoodText(view.agreeing_likelihood)
-  return `${agree} of ${counts} ${agree === 1 ? 'agrees' : 'agree'} · ${share} of relative likelihood`
+  return `${agree} of ${counts} ${agree === 1 ? 'agrees' : 'agree'}, together ${share} of the ranking`
 }
 
 function targetText(target: NonNullable<EngineCount['target']>): string {

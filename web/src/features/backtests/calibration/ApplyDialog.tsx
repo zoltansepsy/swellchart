@@ -46,7 +46,7 @@ function sample(report: FitReport, bases: readonly CalibrationBasis[]): string {
   return bases
     .flatMap((basis) => {
       const n = fitSample(report.fitted_on, basis)
-      return n === null ? [] : [`n ${n.toLocaleString('en-US')} ${basis}`]
+      return n === null ? [] : [`${n.toLocaleString('en-US')} ${basis}`]
     })
     .join(', ')
 }
@@ -78,8 +78,8 @@ function WeightChanges({ now, tuned }: { now: WeightsInForce; tuned: Weights }) 
       <p>The guideline weights change for everyone:</p>
       <WeightsTable from={now.weights} to={tuned} fromLabel="Now" toLabel="Tuned" />
       <p>
-        Counts are recalculated at each timeframe’s next bar close. Until then they show no measured
-        figure.
+        Counts are recalculated at each candle length’s next candle close. Until then they show no
+        measured figure.
       </p>
     </>
   )
@@ -119,7 +119,7 @@ function Body({
         </>
       )}
       <p>
-        Every member sees a measured figure with its sample size next to the relative likelihood of{' '}
+        Every member sees a measured figure with its sample size next to the share of the ranking of{' '}
         {bases.join(' and ')}.
       </p>
       {without.map((basis) => (

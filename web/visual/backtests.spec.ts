@@ -39,8 +39,8 @@ const dialog = async (page: Page) => {
 /** The report's code and its trades load late, and its charts are drawn once measured. */
 const report = async (page: Page) => {
   await page.getByRole('heading', { name: 'Key figures' }).waitFor()
-  await page.getByRole('img', { name: /Running total of R/ }).waitFor()
-  await page.getByRole('img', { name: /likelihood against outcome/ }).waitFor()
+  await page.getByRole('img', { name: /Running total in times the risk/ }).waitFor()
+  await page.getByRole('img', { name: /ranking against outcome/ }).waitFor()
 }
 const emptyReport = async (page: Page) => {
   await page.getByText('No closed trades, so there is no curve.').waitFor()

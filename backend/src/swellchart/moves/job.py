@@ -124,9 +124,10 @@ class MoveJob:
             )
 
     def _tree_connected(self, now: datetime, needed_since: datetime) -> bool | None:
-        """Connected now, without a break since `needed_since`. None: never connected."""
+        """Connected now, without a break since `needed_since`. None: not in use, or never
+        connected."""
         state = self._news.states().get(NewsSource.TREE)
-        if state is None:
+        if state is None or state.switched_off:
             return None
         newest = self._news.newest([NewsSource.TREE]).get(NewsSource.TREE)
         if tree_state(state, newest, now)[0] not in (TreeState.CONNECTED, TreeState.SILENT):

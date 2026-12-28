@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 
 import { EmptyState } from '@/components/EmptyState'
+import { Hint } from '@/components/Hint'
 import { QueryStates } from '@/components/QueryStates'
 import { CardSkeleton, ListSkeleton } from '@/components/Skeletons'
 import { Button } from '@/components/ui/button'
@@ -128,10 +129,14 @@ export function BacktestsScreen() {
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-xl font-semibold">Backtests</h1>
+          <h1 className="flex items-center gap-2 text-xl font-semibold">
+            Backtests
+            <Hint term="backtest" bare />
+          </h1>
           <p className="text-sm text-muted-foreground">
-            Replays past prices through the same analysis as live and simulates every plan.
-            Analysis, not advice.
+            Replays past prices with the same rules as the app uses today and shows what each plan
+            would have done, after fees, slippage and funding. Past results do not say what comes
+            next. Analysis, not advice.
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -151,9 +156,9 @@ export function BacktestsScreen() {
       </header>
       {active && !dialogOpen && <ActiveNotice run={active} />}
       {empty && (
-        <EmptyState compact icon={FlaskConical} title="No backtests yet">
-          A backtest shows how often counts and plans like today&rsquo;s worked out in the past. It
-          takes hours, and you can leave the page while it runs.
+        <EmptyState compact icon={FlaskConical} title="Nothing tested yet">
+          Replay past years to see what the plans would have done. It runs in the background and
+          takes hours: choose the years below, then press “Review and start”.
         </EmptyState>
       )}
       {formOpen && (

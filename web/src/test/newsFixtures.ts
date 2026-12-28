@@ -24,7 +24,7 @@ export const AS_OF = '2026-12-21T15:00:00Z'
 const ALL: NewsFilter = { topic: null, source: null }
 
 export function headline(id: number, over: Partial<Headline> = {}): Headline {
-  const source = over.source ?? 'coindesk'
+  const source = (over.source ?? 'coindesk') as NewsSource
   const at = over.received_at ?? '2026-12-21T14:05:00Z'
   return {
     id,
@@ -41,6 +41,9 @@ export function headline(id: number, over: Partial<Headline> = {}): Headline {
     live: true,
     edited_at: null,
     versions: 1,
+    kind: 'article',
+    handle: null,
+    official: false,
     ...over,
   }
 }
@@ -118,6 +121,8 @@ export function newsPage(over: Partial<NewsPage> = {}): NewsPage {
     headlines: Object.values(newsHeadlines),
     sources: quietSources,
     next: null,
+    continues_with_post: false,
+    fast_news: { state: 'never_connected', since: null },
     ...over,
   }
 }

@@ -1,5 +1,7 @@
 import { useState } from 'react'
 
+import { Hint } from '@/components/Hint'
+
 import { Toggle } from '@/features/backtests/report/PlanTables'
 import { Picker } from '@/features/backtests/report/RCurve'
 import { ReliabilityChart } from '@/features/backtests/report/ReliabilityChart'
@@ -8,16 +10,19 @@ import { countText, type BacktestReport } from '@/lib/backtests'
 import type { CalibrationBasis } from '@/lib/calibration'
 import type { Timeframe } from '@/lib/contract'
 import { exclusionText } from '@/features/backtests/report/exclusions'
+import { candleName } from '@/features/backtests/words'
+import { label } from '@/features/help/terms'
 
 const TEXT: Record<CalibrationBasis, { about: string; xLabel: string }> = {
   counts: {
     about:
-      'How often counts that were first shown at a likelihood reached their first target before price broke the count.',
-    xLabel: 'Relative likelihood when first shown',
+      'How often wave counts reached target 1 before price broke them, by the share of the ranking they had when first shown.',
+    xLabel: 'Share of the ranking when first shown',
   },
   plans: {
-    about: 'How often plans made at a likelihood reached the first target before the stop.',
-    xLabel: 'Relative likelihood when made',
+    about:
+      'How often plans reached target 1 before the stop, by the share of the ranking they had when made.',
+    xLabel: 'Share of the ranking when made',
   },
 }
 
@@ -32,8 +37,9 @@ export function Outcome({ report }: { report: BacktestReport }) {
 
   return (
     <section aria-labelledby="outcome-heading" className="flex flex-col gap-2">
-      <h2 id="outcome-heading" className="text-base font-medium">
-        Likelihood against outcome
+      <h2 id="outcome-heading" className="flex items-center gap-2 text-base font-medium">
+        {label('fit')}
+        <Hint term="fit" bare />
       </h2>
       {!report.calibration ? (
         <p className="text-sm text-muted-foreground">
@@ -47,41 +53,43 @@ export function Outcome({ report }: { report: BacktestReport }) {
               value={basis}
               onChange={setBasis}
               options={[
-                ['counts', 'Counts'],
+                ['counts', 'Wave counts'],
                 ['plans', 'Plans'],
               ]}
             />
             <Picker
-              label="Timeframe"
+              label={label('timeframe')}
               value={chosen}
               onChange={(v) => setTimeframe(v as Timeframe | 'all')}
               options={[
-                { value: 'all', label: 'All timeframes' },
-                ...timeframes.map((tf) => ({ value: tf, label: tf })),
+                { value: 'all', label: 'All lengths' },
+                ...timeframes.map((tf) => ({ value: tf, label: candleName(tf) })),
               ]}
             />
           </div>
           <p className="text-sm">{TEXT[basis].about}</p>
           {!data || data.n === 0 ? (
-            <p className="text-sm text-muted-foreground">Nothing was resolved in this run.</p>
+            <p className="text-sm text-muted-foreground">
+              Nothing was resolved in this run. A longer range gives more cases.
+            </p>
           ) : (
             <>
               <ReliabilityChart
-                title={`${basis === 'counts' ? 'Counts' : 'Plans'}: likelihood against outcome`}
+                title={`${basis === 'counts' ? 'Wave counts' : 'Plans'}: share of the ranking against outcome`}
                 bins={bins}
                 xLabel={TEXT[basis].xLabel}
               />
               <p className="text-xs text-muted-foreground">
-                The dashed line is where both would be equal. Relative likelihood only ranks the
-                counts of one moment, so it is not expected to lie on it. Bars are 95% intervals.{' '}
-                {basis === 'counts' ? 'Counts' : 'Plans'} overlap in time, so the true intervals are
-                wider.
+                The dashed line is where both would be equal. The share of the ranking only compares
+                the counts of one moment, so it is not expected to lie on it. Bars are 95%
+                intervals. {basis === 'counts' ? 'Counts' : 'Plans'} overlap in time, so the true
+                intervals are wider.
               </p>
             </>
           )}
           {data && left.length > 0 && (
             <p className="text-xs text-muted-foreground">
-              Left out{chosen === 'all' ? '' : ', all timeframes'}:{' '}
+              Left out{chosen === 'all' ? '' : ', all candle lengths'}:{' '}
               {left
                 .map(
                   ([reason, n]) =>
