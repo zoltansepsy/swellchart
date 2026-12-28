@@ -11,7 +11,7 @@ import { FastNews } from '@/features/news/FastNews'
 import { folded, foldWords } from '@/features/news/fold'
 import { HeadlineItem } from '@/features/news/HeadlineItem'
 import { SourceNotes } from '@/features/news/SourceNotes'
-import { dayHeading, filtersOn } from '@/features/news/text'
+import { dayHeading, filtersOn, noFastNews } from '@/features/news/text'
 import { ApiError } from '@/lib/api'
 import { formatClock } from '@/lib/format'
 import type { Headline, NewsFilter } from '@/lib/news'
@@ -164,16 +164,19 @@ export function NewsList({ query, filter, onShowAll, older, openId, compact }: N
         )
         // An older server says nothing of this, and has no posts.
         const goesOn = data.pages.at(-1)!.continues_with_post === true
+        // Offline a query pauses instead of failing: what it has is just as old.
+        const stale = query.isRefetchError || query.isPaused
+        const quiet = filter.source === 'tree' ? noFastNews(first.fast_news) : null
         return (
           <div ref={list} className="flex flex-col gap-2">
-            {query.isRefetchError && (
+            {stale && (
               <p role="status" className="text-xs text-muted-foreground">
                 Could not refresh. Shown as read at {formatClock(first.as_of, new Date())}.
               </p>
             )}
             {/* Nothing of the fast source is in a list of one feed. */}
             {(filter.source === null || filter.source === 'tree') && (
-              <FastNews fast={first.fast_news} now={now} stale={query.isRefetchError} />
+              <FastNews fast={first.fast_news} now={now} stale={stale} />
             )}
             <SourceNotes sources={first.sources} now={now} />
             {days.length === 0 && (
@@ -185,12 +188,18 @@ export function NewsList({ query, filter, onShowAll, older, openId, compact }: N
                 }
                 action={
                   filtered.length > 0 ? (
-                    <Button variant="outline" size="sm" onClick={onShowAll}>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="pointer-coarse:h-10"
+                      onClick={onShowAll}
+                    >
                       Show all
                     </Button>
                   ) : undefined
                 }
               >
+                {quiet && `${quiet} `}
                 {filtered.length > 0
                   ? `On: ${filtered.join(', ')}.`
                   : 'They appear here as the sources are read.'}
@@ -221,7 +230,7 @@ export function NewsList({ query, filter, onShowAll, older, openId, compact }: N
                   variant="outline"
                   size="sm"
                   aria-disabled={query.isFetchingNextPage}
-                  className="aria-disabled:opacity-50"
+                  className="aria-disabled:opacity-50 pointer-coarse:h-10"
                   onClick={() => void loadOlder()}
                 >
                   {query.isFetchingNextPage && <Loader2 aria-hidden className="animate-spin" />}
