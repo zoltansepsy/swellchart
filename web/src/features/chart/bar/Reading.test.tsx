@@ -90,13 +90,35 @@ describe('CompactCellReading', () => {
     const box = screen.getByTestId('cell-pointer')
     expect(box).toHaveTextContent('Open 100.00')
     expect(box).toHaveTextContent('Pointer 100.00')
-    // Its place is kept from the names, and it goes to the half away from the pointer.
-    expect(setReserved).toHaveBeenLastCalledWith('pointer', [expect.anything()])
-    expect(box.style.top).toBe('4px')
     fireEvent.pointerMove(root, { clientY: 20 })
     expect(screen.getByTestId('cell-pointer').style.top).toBe('168px')
     act(() => store.setState({ crosshair: null, crosshairPrice: null }))
     expect(setReserved).toHaveBeenLastCalledWith('pointer', [])
+  })
+
+  it.each([
+    // The pane is 200 px high: at the bottom the box hangs from 168 px.
+    { height: 40, y: 128 },
+    // Taller than the pane: it stops under the top edge, over the head of no chart.
+    { height: 190, y: 4 },
+  ])('keeps the place of a box $height px high from the names, top and bottom', ({ height, y }) => {
+    const offset = (name: string, value: () => number) =>
+      vi.spyOn(HTMLElement.prototype, name as 'offsetHeight', 'get').mockImplementation(value)
+    offset('offsetLeft', () => 4)
+    offset('offsetTop', function () {
+      return parseFloat(screen.getByTestId('cell-pointer').style.top)
+    })
+    offset('offsetWidth', () => 300)
+    offset('offsetHeight', () => height)
+    show()
+    point()
+    const box = screen.getByTestId('cell-pointer')
+    expect(setReserved).toHaveBeenLastCalledWith('pointer', [{ x: 4, y: 4, w: 300, h: height }])
+    fireEvent.pointerMove(root, { clientY: 20 })
+    expect(setReserved).toHaveBeenLastCalledWith('pointer', [{ x: 4, y, w: 300, h: height }])
+    // The same bound for where it is drawn.
+    expect(box.style.transform).toBe('translateY(max(-100%, -164px))')
+    vi.restoreAllMocks()
   })
 
   it('has a shorter box in a narrow chart, only where the pointer is, away from it', () => {

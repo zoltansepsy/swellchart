@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 import polars as pl
@@ -26,7 +26,7 @@ from swellchart.domain import (
 )
 from swellchart.pipeline import BarClose
 from swellchart.settings import AnalysisSettings
-from swellchart.worker.cme_jobs import CmeWorker
+from swellchart.worker.cme_jobs import CmeWorker, build_cme_worker
 from swellchart.worker.dispatch import BarCloseDispatcher
 from tests.databento_fakes import (
     FakeDatabento,
@@ -179,10 +179,25 @@ def test_only_missed_trading_time_asks_for_a_backfill(
     last: datetime, now: datetime, warns: bool, caplog: pytest.LogCaptureFixture
 ) -> None:
     r = build(es_bars(last, 10), available=now)
+    # ES with its session profile, as in the database: the worker takes its hours from the calendar.
+    profiled = [
+        replace(i, session_profile_id="cme-equity-index") if i.key == ES.key else i
+        for i in r.candles.instruments()  # type: ignore[attr-defined]
+    ]
+    r.candles._instruments = profiled  # type: ignore[attr-defined]
     es = next(i for i in r.candles.instruments() if i.key == ES.key)  # type: ignore[attr-defined]
     r.candles.upsert(es.id, Timeframe.M1, es_bars(last, 1))  # type: ignore[attr-defined]
-    feed = r.feeds[ES.key]
-    feed._hours = calendar().schedule("cme-equity-index")
+    worker = build_cme_worker(
+        r.candles,  # type: ignore[arg-type]
+        r.cme,
+        AnalysisSettings.model_validate({"data": {"cme_products": ["ES"]}}),
+        r.client,
+        dispatcher=r.dispatcher,
+        health=r.health,
+        clock=lambda: now,
+        calendar=calendar(),
+    )
+    feed = next(f for f in worker.feeds if f.product.key == ES.key)
     with caplog.at_level(logging.WARNING):
         feed.poll(now + MIN)
     assert r.client.fetched()[0].start == now - timedelta(days=3)

@@ -365,7 +365,7 @@ function PointerBox({ f, side, narrow }: { f: Figures; side: 'top' | 'bottom'; n
     const measure = () => {
       const { offsetLeft: x, offsetTop, offsetWidth: w, offsetHeight: h } = el
       // At the bottom the box hangs from its `top`.
-      const y = side === 'top' ? offsetTop : offsetTop - h
+      const y = side === 'top' ? offsetTop : Math.max(4, offsetTop - h)
       controller.labels.setReserved('pointer', [{ x, y, w, h }])
     }
     measure()
@@ -381,10 +381,13 @@ function PointerBox({ f, side, narrow }: { f: Figures; side: 'top' | 'bottom'; n
     <div
       ref={box}
       data-testid="cell-pointer"
-      className="price pointer-events-none absolute left-1 z-10 rounded-md bg-chart-background/90 px-1.5 py-0.5 text-xs"
+      className="price pointer-events-none absolute left-1 z-20 rounded-md bg-chart-background px-1.5 py-0.5 text-xs"
       style={{
         maxWidth: narrow ? undefined : `max(15rem, ${plot}px)`,
-        ...(side === 'top' ? { top: 4 } : { top: pane - 32, transform: 'translateY(-100%)' }),
+        // In a pane lower than the box it stops 4 px under the top: it never covers the head.
+        ...(side === 'top'
+          ? { top: 4 }
+          : { top: pane - 32, transform: `translateY(max(-100%, ${36 - pane}px))` }),
       }}
     >
       {narrow ? (
